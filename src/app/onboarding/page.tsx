@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ProgressSteps } from "@/components/onboarding/progress-steps";
+import { ProgressSteps } from "@/components/ui/progress-steps";
 import { RiskSurveyStep } from "@/components/onboarding/risk-survey-step";
 import { ReturnHorizonStep } from "@/components/onboarding/return-horizon-step";
 import { AmountStep } from "@/components/onboarding/amount-step";

@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
 import { TextField } from "@/components/ui/text-field";
@@ -80,9 +81,12 @@ export default function LoginPage() {
             />
             로그인 상태 유지
           </label>
-          <a href="#" className="font-medium text-neutral-500 hover:text-neutral-900">
+          <Link
+            href="/forgot-password"
+            className="font-medium text-neutral-500 hover:text-neutral-900"
+          >
             비밀번호 찾기
-          </a>
+          </Link>
         </div>
 
         <button

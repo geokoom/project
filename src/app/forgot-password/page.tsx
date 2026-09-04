@@ -1,12 +1,9 @@
 "use client";
 
-import { FormEvent, useState } from "react";
-import Link from "next/link";
+import { useState } from "react";
 import { AuthCard } from "@/components/auth/auth-card";
 import { TextField } from "@/components/ui/text-field";
-import { ProgressSteps } from "@/components/ui/progress-steps";
 
-const STEP_LABELS = ["전화번호 인증", "이메일 입력", "완료"];
 const PHONE_PATTERN = /^01[0-9]-?\d{3,4}-?\d{4}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -15,17 +12,25 @@ function generateMockCode(): string {
 }
 
 export default function ForgotPasswordPage() {
-  const [step, setStep] = useState(1);
-
   const [phone, setPhone] = useState("");
   const [phoneError, setPhoneError] = useState("");
   const [isCodeSent, setIsCodeSent] = useState(false);
   const [sentCode, setSentCode] = useState("");
   const [code, setCode] = useState("");
   const [codeError, setCodeError] = useState("");
+  const [isPhoneVerified, setIsPhoneVerified] = useState(false);
 
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState("");
+  const [isSubmitted, setIsSubmitted] = useState(false);
+
+  function resetPhoneVerification(nextPhone: string) {
+    setPhone(nextPhone);
+    setIsCodeSent(false);
+    setIsPhoneVerified(false);
+    setCode("");
+    setCodeError("");
+  }
 
   function handleSendCode() {
     if (!PHONE_PATTERN.test(phone)) {
@@ -35,22 +40,22 @@ export default function ForgotPasswordPage() {
     setPhoneError("");
     setSentCode(generateMockCode());
     setIsCodeSent(true);
+    setIsPhoneVerified(false);
     setCode("");
     setCodeError("");
   }
 
-  function handleVerifyCode(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function handleVerifyCode() {
     if (code !== sentCode) {
       setCodeError("인증번호가 일치하지 않습니다.");
       return;
     }
     setCodeError("");
-    setStep(2);
+    setIsPhoneVerified(true);
   }
 
-  function handleSubmitEmail(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function handleSubmit() {
+    if (!isPhoneVerified) return;
     if (!email) {
       setEmailError("이메일을 입력해주세요.");
       return;
@@ -60,7 +65,7 @@ export default function ForgotPasswordPage() {
       return;
     }
     setEmailError("");
-    setStep(3);
+    setIsSubmitted(true);
   }
 
   return (
@@ -71,10 +76,29 @@ export default function ForgotPasswordPage() {
       footerLinkText="로그인"
       footerLinkHref="/login"
     >
-      <ProgressSteps steps={STEP_LABELS} currentStep={step} />
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-3">
+          <div className="flex items-end justify-between">
+            <span className="text-sm font-medium text-neutral-700">1. 휴대폰 인증</span>
+            {isPhoneVerified && (
+              <span className="flex items-center gap-1 text-xs font-semibold text-emerald-600">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={3}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-3.5 w-3.5"
+                >
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+                인증 완료
+              </span>
+            )}
+          </div>
 
-      {step === 1 && (
-        <form onSubmit={handleVerifyCode} noValidate className="flex flex-col gap-5">
           <div className="flex items-end gap-2">
             <div className="flex-1">
               <TextField
@@ -83,54 +107,55 @@ export default function ForgotPasswordPage() {
                 type="tel"
                 placeholder="010-1234-5678"
                 value={phone}
-                onChange={(e) => {
-                  setPhone(e.target.value);
-                  setIsCodeSent(false);
-                }}
+                onChange={(e) => resetPhoneVerification(e.target.value)}
                 error={phoneError}
                 autoComplete="tel"
+                disabled={isPhoneVerified}
               />
             </div>
             <button
               type="button"
               onClick={handleSendCode}
-              className="h-[46px] shrink-0 rounded-lg border border-neutral-300 px-4 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-50"
+              disabled={isPhoneVerified}
+              className="h-[46px] shrink-0 rounded-lg border border-neutral-300 px-4 text-sm font-semibold text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isCodeSent ? "재전송" : "인증번호 받기"}
             </button>
           </div>
 
-          {isCodeSent && (
+          {isCodeSent && !isPhoneVerified && (
             <>
-              <p className="-mt-2 text-xs text-neutral-400">
+              <p className="text-xs text-neutral-400">
                 데모 환경이라 실제로 문자를 보내지 않아요. 테스트용 인증번호:{" "}
                 <span className="font-semibold text-neutral-600">{sentCode}</span>
               </p>
-              <TextField
-                id="code"
-                label="인증번호"
-                type="text"
-                inputMode="numeric"
-                placeholder="6자리 숫자를 입력하세요"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                error={codeError}
-              />
+              <div className="flex items-end gap-2">
+                <div className="flex-1">
+                  <TextField
+                    id="code"
+                    label="인증번호"
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="6자리 숫자를 입력하세요"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    error={codeError}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleVerifyCode}
+                  className="h-[46px] shrink-0 rounded-lg bg-neutral-900 px-4 text-sm font-semibold text-white transition-colors hover:bg-neutral-800"
+                >
+                  인증하기
+                </button>
+              </div>
             </>
           )}
+        </div>
 
-          <button
-            type="submit"
-            disabled={!isCodeSent}
-            className="w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300"
-          >
-            인증하기
-          </button>
-        </form>
-      )}
-
-      {step === 2 && (
-        <form onSubmit={handleSubmitEmail} noValidate className="flex flex-col gap-5">
+        <div className="flex flex-col gap-3">
+          <span className="text-sm font-medium text-neutral-700">2. 이메일 입력</span>
           <TextField
             id="email"
             label="가입하신 이메일"
@@ -140,45 +165,45 @@ export default function ForgotPasswordPage() {
             onChange={(e) => setEmail(e.target.value)}
             error={emailError}
             autoComplete="email"
+            disabled={!isPhoneVerified || isSubmitted}
           />
-          <button
-            type="submit"
-            className="w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800"
-          >
-            비밀번호 전송
-          </button>
-        </form>
-      )}
-
-      {step === 3 && (
-        <div className="flex flex-col items-center gap-5 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="h-6 w-6"
-            >
-              <path d="M20 6 9 17l-5-5" />
-            </svg>
-          </div>
-          <p className="text-sm text-neutral-600">
-            <span className="font-medium text-neutral-900">{email}</span>로
-            <br />
-            비밀번호를 전송했습니다.
-          </p>
-          <Link
-            href="/login"
-            className="w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800"
-          >
-            로그인으로 돌아가기
-          </Link>
+          {!isPhoneVerified && (
+            <p className="text-xs text-neutral-400">휴대폰 인증을 먼저 완료해주세요.</p>
+          )}
         </div>
-      )}
+
+        <div className="flex flex-col gap-3">
+          <span className="text-sm font-medium text-neutral-700">3. 완료</span>
+          {isSubmitted ? (
+            <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={3}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-4 w-4 shrink-0"
+              >
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+              <span>
+                <span className="font-semibold">{email}</span>로 비밀번호를 전송했습니다.
+              </span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={!isPhoneVerified}
+              className="w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-300"
+            >
+              비밀번호 전송
+            </button>
+          )}
+        </div>
+      </div>
     </AuthCard>
   );
 }

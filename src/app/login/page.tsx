@@ -1,8 +1,10 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
 import { TextField } from "@/components/ui/text-field";
+import { hasCompletedOnboarding } from "@/lib/onboarding";
 
 type FormErrors = {
   email?: string;
@@ -10,6 +12,7 @@ type FormErrors = {
 };
 
 export default function LoginPage() {
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
@@ -30,7 +33,11 @@ export default function LoginPage() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setErrors(validate());
+    const nextErrors = validate();
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length === 0) {
+      router.push(hasCompletedOnboarding() ? "/" : "/onboarding");
+    }
   }
 
   return (

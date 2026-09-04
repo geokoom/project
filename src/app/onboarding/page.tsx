@@ -7,7 +7,7 @@ import { RiskSurveyStep } from "@/components/onboarding/risk-survey-step";
 import { ReturnHorizonStep } from "@/components/onboarding/return-horizon-step";
 import { AmountStep } from "@/components/onboarding/amount-step";
 import { ResultSummary } from "@/components/onboarding/result-summary";
-import { markOnboardingCompleted, riskQuestions } from "@/lib/onboarding";
+import { markOnboardingCompleted, riskQuestions, saveOnboardingProfile } from "@/lib/onboarding";
 
 const STEP_LABELS = ["위험 선호도", "수익률·기간", "투자 금액", "결과 확인"];
 
@@ -27,8 +27,17 @@ export default function OnboardingPage() {
 
   useEffect(() => {
     if (step === 4) {
+      saveOnboardingProfile({
+        riskScore,
+        targetReturn,
+        investmentHorizon,
+        initialAmount,
+        hasMonthlyContribution,
+        monthlyAmount,
+      });
       markOnboardingCompleted();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
   function handleAnswer(questionId: string, score: number) {

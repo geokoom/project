@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+
 export type RiskOption = {
   label: string;
   score: number;
@@ -117,4 +119,50 @@ export function hasCompletedOnboarding(): boolean {
 export function markOnboardingCompleted(): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(ONBOARDING_COMPLETED_KEY, "true");
+}
+
+export type OnboardingProfile = {
+  riskScore: number;
+  targetReturn: number;
+  investmentHorizon: number;
+  initialAmount: number;
+  hasMonthlyContribution: boolean;
+  monthlyAmount: number;
+};
+
+const ONBOARDING_PROFILE_KEY = "quantfolio_onboarding_profile";
+
+export function saveOnboardingProfile(profile: OnboardingProfile): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(ONBOARDING_PROFILE_KEY, JSON.stringify(profile));
+}
+
+let cachedProfileRaw: string | null = null;
+let cachedProfile: OnboardingProfile | null = null;
+
+export function getOnboardingProfile(): OnboardingProfile | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.localStorage.getItem(ONBOARDING_PROFILE_KEY);
+  if (raw !== cachedProfileRaw) {
+    cachedProfileRaw = raw;
+    try {
+      cachedProfile = raw ? (JSON.parse(raw) as OnboardingProfile) : null;
+    } catch {
+      cachedProfile = null;
+    }
+  }
+  return cachedProfile;
+}
+
+function subscribeToOnboardingProfile(onChange: () => void): () => void {
+  window.addEventListener("storage", onChange);
+  return () => window.removeEventListener("storage", onChange);
+}
+
+export function useOnboardingProfile(): OnboardingProfile | null {
+  return useSyncExternalStore(
+    subscribeToOnboardingProfile,
+    getOnboardingProfile,
+    () => null
+  );
 }

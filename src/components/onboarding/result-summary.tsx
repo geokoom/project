@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   RISK_SCORE_MAX,
   RISK_SCORE_MIN,
@@ -106,14 +107,12 @@ export function ResultSummary({
         </div>
       )}
 
-      <button
-        type="button"
-        disabled
-        title="포트폴리오 추천 화면은 준비 중이에요"
-        className="w-full cursor-not-allowed rounded-lg bg-neutral-300 px-4 py-2.5 text-sm font-semibold text-neutral-500"
+      <Link
+        href="/recommend"
+        className="block w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-center text-sm font-semibold text-white transition-colors hover:bg-neutral-800"
       >
-        포트폴리오 추천 받기 (준비 중)
-      </button>
+        포트폴리오 추천 받기
+      </Link>
     </div>
   );
 }

@@ -1,67 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useOnboardingProfile } from "@/lib/onboarding";
-import { usePortfolio } from "@/lib/portfolio";
-import { fetchPrices, type PricePoint } from "@/lib/market-api";
-import { ASSET_CLASSES, CLASS_COLORS, CLASS_LABELS, ETF_BY_CLASS } from "@/lib/recommendation";
-
-type Status = "normal" | "watch" | "action";
-
-const STATUS_STYLES: Record<Status, { label: string; badge: string; bar: string }> = {
-  normal: { label: "정상", badge: "bg-emerald-100 text-emerald-700", bar: "bg-emerald-500" },
-  watch: { label: "주의", badge: "bg-amber-100 text-amber-700", bar: "bg-amber-500" },
-  action: {
-    label: "리밸런싱 필요",
-    badge: "bg-rose-100 text-rose-700",
-    bar: "bg-rose-500",
-  },
-};
-
-function getStatus(maxAbsDeviation: number): Status {
-  if (maxAbsDeviation <= 5) return "normal";
-  if (maxAbsDeviation <= 10) return "watch";
-  return "action";
-}
+import { CLASS_COLORS, CLASS_LABELS } from "@/lib/recommendation";
+import { usePortfolioSnapshot } from "@/hooks/use-portfolio-snapshot";
+import { getRebalancingStatus, STATUS_STYLES } from "@/lib/rebalancing";
 
 export default function DashboardPage() {
   const profile = useOnboardingProfile();
-  const portfolio = usePortfolio();
-  const [prices, setPrices] = useState<PricePoint[] | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [refreshKey, setRefreshKey] = useState(0);
-
-  useEffect(() => {
-    if (!portfolio) return;
-    let cancelled = false;
-
-    async function load() {
-      setIsLoading(true);
-      setError("");
-      try {
-        const tickers = ASSET_CLASSES.map((assetClass) => portfolio!.holdings[assetClass].ticker);
-        const result = await fetchPrices(tickers);
-        if (!cancelled) setPrices(result);
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "시장 데이터를 불러오지 못했어요. 백엔드 서버(FastAPI, localhost:8000)가 실행 중인지 확인해주세요."
-          );
-        }
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    }
-
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [portfolio, refreshKey]);
+  const {
+    portfolio,
+    rows,
+    allPricesLoaded,
+    totalCurrentValue,
+    totalReturnPct,
+    deviations,
+    maxAbsDeviation,
+    isLoading,
+    error,
+    refresh,
+  } = usePortfolioSnapshot();
 
   if (!portfolio) {
     return (
@@ -84,37 +42,7 @@ export default function DashboardPage() {
     );
   }
 
-  const priceByTicker = new Map((prices ?? []).map((p) => [p.ticker, p]));
-
-  const rows = ASSET_CLASSES.map((assetClass) => {
-    const holding = portfolio.holdings[assetClass];
-    const etf = ETF_BY_CLASS[assetClass];
-    const price = priceByTicker.get(holding.ticker);
-    const currentValue = price ? holding.quantity * price.priceKRW : null;
-    return { assetClass, holding, etf, price, currentValue };
-  });
-
-  const allPricesLoaded = prices && rows.every((r) => r.currentValue !== null);
-  const totalCurrentValue = allPricesLoaded
-    ? rows.reduce((sum, r) => sum + (r.currentValue ?? 0), 0)
-    : null;
-  const totalReturnPct =
-    totalCurrentValue !== null
-      ? ((totalCurrentValue - portfolio.initialAmount) / portfolio.initialAmount) * 100
-      : null;
-
-  const deviations = allPricesLoaded
-    ? rows.map((r) => {
-        const currentWeight = ((r.currentValue ?? 0) / (totalCurrentValue ?? 1)) * 100;
-        const targetWeight = portfolio.weights[r.assetClass];
-        return { assetClass: r.assetClass, currentWeight, targetWeight, gap: currentWeight - targetWeight };
-      })
-    : [];
-  const maxAbsDeviation = deviations.length
-    ? Math.max(...deviations.map((d) => Math.abs(d.gap)))
-    : 0;
-  const status = getStatus(maxAbsDeviation);
-
+  const status = getRebalancingStatus(maxAbsDeviation);
   const confirmedDate = new Date(portfolio.confirmedAt);
 
   return (
@@ -128,7 +56,7 @@ export default function DashboardPage() {
         </div>
         <button
           type="button"
-          onClick={() => setRefreshKey((k) => k + 1)}
+          onClick={refresh}
           disabled={isLoading}
           className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-sm font-semibold text-neutral-700 transition-colors hover:bg-neutral-50 disabled:opacity-50"
         >
@@ -167,7 +95,15 @@ export default function DashboardPage() {
           </div>
 
           <div className="mt-6 flex flex-col gap-3 border-t border-neutral-200 pt-6">
-            <p className="text-sm font-medium text-neutral-700">목표 배분 대비 이탈도</p>
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium text-neutral-700">목표 배분 대비 이탈도</p>
+              <Link
+                href="/rebalancing"
+                className="text-xs font-semibold text-neutral-500 underline underline-offset-2 hover:text-neutral-900"
+              >
+                리밸런싱 자세히 보기
+              </Link>
+            </div>
             {deviations.map((d) => (
               <div key={d.assetClass} className="flex items-center gap-3 text-sm">
                 <span className="flex w-24 shrink-0 items-center gap-1.5 text-neutral-600">
@@ -182,7 +118,7 @@ export default function DashboardPage() {
                 </span>
                 <div className="relative h-1.5 flex-1 rounded-full bg-neutral-100">
                   <div
-                    className={`absolute h-1.5 rounded-full ${STATUS_STYLES[getStatus(Math.abs(d.gap))].bar}`}
+                    className={`absolute h-1.5 rounded-full ${STATUS_STYLES[getRebalancingStatus(Math.abs(d.gap))].bar}`}
                     style={{ width: `${Math.min(100, d.currentWeight)}%` }}
                   />
                 </div>

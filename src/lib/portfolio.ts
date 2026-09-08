@@ -13,6 +13,7 @@ export type ConfirmedPortfolio = {
   initialAmount: number;
   confirmedAt: string;
   holdings: Record<AssetClass, Holding>;
+  lastRebalancedAt?: string;
 };
 
 const PORTFOLIO_KEY = "quantfolio_portfolio";

@@ -6,9 +6,12 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+import numpy as np
+
 import data_pipeline as dp
 import optimizer as opt
 import backtest as bt
+import monte_carlo as mc
 
 app = FastAPI(title="QUANTFOLIO Market Data API")
 
@@ -370,6 +373,105 @@ def rebalance_comparison(
         )
         for freq, m in results.items()
     ]
+
+
+class MonteCarloRiskMetrics(BaseModel):
+    var95: float
+    cvar95: float
+    probLoss: float
+
+
+class MonteCarloHistogram(BaseModel):
+    binEdges: list[float]
+    counts: list[int]
+
+
+class MonteCarloKde(BaseModel):
+    x: list[float]
+    density: list[float]
+
+
+class MonteCarloResult(BaseModel):
+    timeYears: list[float]
+    samplePaths: list[list[float]]
+    medianPath: list[float]
+    p10Path: list[float]
+    p90Path: list[float]
+    histogram: MonteCarloHistogram
+    kde: MonteCarloKde
+    goalAmount: float | None
+    goalAchievementRate: float | None
+    riskMetrics: MonteCarloRiskMetrics
+    years: int
+    simulations: int
+    distribution: str
+    initialAmount: float
+
+
+DistributionKind = Literal["normal", "bootstrap"]
+
+
+@app.get("/api/monte-carlo", response_model=MonteCarloResult)
+def monte_carlo(
+    tickers: str = Query(...),
+    weights: str = Query(...),
+    initialAmount: float = Query(..., gt=0),
+    years: int = Query(10, ge=1, le=30),
+    simulations: int = Query(1000, ge=100, le=2000),
+    distribution: DistributionKind = Query("bootstrap"),
+    lookbackYears: int = Query(3, ge=1, le=10),
+    goalAmount: float | None = Query(None, gt=0),
+):
+    ticker_list = _parse_tickers(tickers)
+    weight_map = _parse_weight_map(ticker_list, weights)
+    w = np.array([weight_map[t] for t in ticker_list])
+
+    try:
+        returns = dp.get_returns_matrix(ticker_list, years=lookbackYears)
+        mu, cov, resolved_tickers = opt.estimate_moments(returns)
+        # resolved_tickers는 returns.columns 순서와 같으므로 w도 같은 순서로 재정렬
+        order = [ticker_list.index(t) for t in resolved_tickers]
+        w_ordered = w[order]
+        result = mc.simulate(
+            mu,
+            cov,
+            w_ordered,
+            years,
+            simulations,
+            distribution,
+            initial_amount=initialAmount,
+            goal_amount=goalAmount,
+            historical_returns=returns,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"몬테카를로 시뮬레이션을 계산하지 못했습니다: {exc}") from exc
+
+    return MonteCarloResult(
+        timeYears=result["timeYears"],
+        samplePaths=result["samplePaths"],
+        medianPath=result["medianPath"],
+        p10Path=result["p10Path"],
+        p90Path=result["p90Path"],
+        histogram=MonteCarloHistogram(**result["histogram"]),
+        kde=MonteCarloKde(**result["kde"]),
+        goalAmount=result["goalAmount"],
+        goalAchievementRate=(
+            round(result["goalAchievementRate"] * 100, 2)
+            if result["goalAchievementRate"] is not None
+            else None
+        ),
+        riskMetrics=MonteCarloRiskMetrics(
+            var95=round(result["riskMetrics"]["var95"] * 100, 2),
+            cvar95=round(result["riskMetrics"]["cvar95"] * 100, 2),
+            probLoss=round(result["riskMetrics"]["probLoss"] * 100, 2),
+        ),
+        years=result["years"],
+        simulations=result["simulations"],
+        distribution=result["distribution"],
+        initialAmount=result["initialAmount"],
+    )
 
 
 @app.get("/api/health")

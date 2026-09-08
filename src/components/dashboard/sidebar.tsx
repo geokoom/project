@@ -36,7 +36,7 @@ const NAV_ITEMS: NavItem[] = [
   {
     href: "/backtest",
     label: "백테스트",
-    description: "검증",
+    description: "검증 · 시뮬레이션",
     icon: FlaskIcon,
   },
   { href: "/reports", label: "분석 리포트", description: "심층 통계 뷰", icon: DocIcon },

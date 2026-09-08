@@ -146,3 +146,53 @@ export async function fetchRebalanceComparison(params: {
   return getJson(`/api/backtest/rebalance-comparison?${query.toString()}`);
 }
 
+// ---------------------------------------------------------------------------
+// 몬테카를로 시뮬레이션
+// ---------------------------------------------------------------------------
+
+export type MonteCarloDistribution = "normal" | "bootstrap";
+
+export type MonteCarloRiskMetrics = { var95: number; cvar95: number; probLoss: number };
+export type MonteCarloHistogram = { binEdges: number[]; counts: number[] };
+export type MonteCarloKde = { x: number[]; density: number[] };
+
+export type MonteCarloResult = {
+  timeYears: number[];
+  samplePaths: number[][];
+  medianPath: number[];
+  p10Path: number[];
+  p90Path: number[];
+  histogram: MonteCarloHistogram;
+  kde: MonteCarloKde;
+  goalAmount: number | null;
+  goalAchievementRate: number | null;
+  riskMetrics: MonteCarloRiskMetrics;
+  years: number;
+  simulations: number;
+  distribution: MonteCarloDistribution;
+  initialAmount: number;
+};
+
+export async function fetchMonteCarlo(params: {
+  tickers: string[];
+  weights: Record<string, number>;
+  initialAmount: number;
+  years: number;
+  simulations: number;
+  distribution: MonteCarloDistribution;
+  lookbackYears: number;
+  goalAmount?: number;
+}): Promise<MonteCarloResult> {
+  const query = new URLSearchParams({
+    tickers: params.tickers.join(","),
+    weights: weightsQuery(params.tickers, params.weights),
+    initialAmount: String(params.initialAmount),
+    years: String(params.years),
+    simulations: String(params.simulations),
+    distribution: params.distribution,
+    lookbackYears: String(params.lookbackYears),
+  });
+  if (params.goalAmount) query.set("goalAmount", String(params.goalAmount));
+  return getJson(`/api/monte-carlo?${query.toString()}`);
+}
+

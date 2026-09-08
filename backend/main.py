@@ -2,12 +2,15 @@ import time
 from datetime import datetime, timedelta
 from typing import Literal
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import data_pipeline as dp
 import optimizer as opt
+import backtest as bt
+import scenario as sc
 
 app = FastAPI(title="QUANTFOLIO Market Data API")
 
@@ -233,6 +236,278 @@ def efficient_frontier(
         ],
         lookbackYears=years,
         tradingDays=int(returns.shape[0]),
+    )
+
+
+def _parse_weight_map(tickers: list[str], weights: str) -> dict[str, float]:
+    weight_list = [float(w) for w in weights.split(",") if w.strip()]
+    if len(weight_list) != len(tickers):
+        raise HTTPException(status_code=400, detail="tickers와 weights 개수가 일치해야 합니다.")
+    total = sum(weight_list)
+    if total <= 0:
+        raise HTTPException(status_code=400, detail="weights 합이 0보다 커야 합니다.")
+    return {t: w / total for t, w in zip(tickers, weight_list)}
+
+
+class BacktestMetrics(BaseModel):
+    totalReturn: float
+    cagr: float
+    mdd: float
+    volatility: float
+    sharpeRatio: float
+    sortinoRatio: float
+    var95: float
+    cvar95: float
+    winRate: float
+
+
+def _to_backtest_metrics(m: dict) -> BacktestMetrics:
+    return BacktestMetrics(
+        totalReturn=round(m["totalReturn"] * 100, 2),
+        cagr=round(m["cagr"] * 100, 2),
+        mdd=round(m["mdd"] * 100, 2),
+        volatility=round(m["volatility"] * 100, 2),
+        sharpeRatio=round(m["sharpeRatio"], 2),
+        sortinoRatio=round(m["sortinoRatio"], 2),
+        var95=round(m["var95"] * 100, 2),
+        cvar95=round(m["cvar95"] * 100, 2),
+        winRate=round(m["winRate"] * 100, 2),
+    )
+
+
+class BacktestSeriesPoint(BaseModel):
+    date: str
+    portfolio: float
+    benchmark: float
+
+
+class RollingSharpePoint(BaseModel):
+    date: str
+    value: float
+
+
+class BacktestResult(BaseModel):
+    series: list[BacktestSeriesPoint]
+    rollingSharpe: list[RollingSharpePoint]
+    portfolioMetrics: BacktestMetrics
+    benchmarkMetrics: BacktestMetrics
+    lookbackYears: int
+    rebalanceFrequency: str
+    benchmark: str
+
+
+RebalanceFrequency = Literal["none", "quarterly", "semiannual", "annual"]
+BenchmarkKey = Literal["kospi", "sp500"]
+
+
+@app.get("/api/backtest", response_model=BacktestResult)
+def backtest(
+    tickers: str = Query(...),
+    weights: str = Query(..., description="tickers와 같은 순서의 콤마구분 비중"),
+    years: int = Query(5, ge=1, le=10),
+    rebalanceFreq: RebalanceFrequency = Query("quarterly"),
+    benchmark: BenchmarkKey = Query("kospi"),
+):
+    ticker_list = _parse_tickers(tickers)
+    weight_map = _parse_weight_map(ticker_list, weights)
+
+    try:
+        result = bt.run_backtest(ticker_list, weight_map, years, rebalanceFreq, benchmark)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"백테스트를 계산하지 못했습니다: {exc}") from exc
+
+    pf_index = result["portfolioIndex"]
+    bm_index = result["benchmarkIndex"]
+    series = [
+        BacktestSeriesPoint(date=d.strftime("%Y-%m-%d"), portfolio=round(float(pf), 4), benchmark=round(float(bm), 4))
+        for d, pf, bm in zip(pf_index.index, pf_index.values, bm_index.values)
+    ]
+    rolling = [
+        RollingSharpePoint(date=d.strftime("%Y-%m-%d"), value=round(float(v), 2))
+        for d, v in result["portfolioMetrics"]["rollingSharpe"].items()
+    ]
+
+    return BacktestResult(
+        series=series,
+        rollingSharpe=rolling,
+        portfolioMetrics=_to_backtest_metrics(result["portfolioMetrics"]),
+        benchmarkMetrics=_to_backtest_metrics(result["benchmarkMetrics"]),
+        lookbackYears=years,
+        rebalanceFrequency=rebalanceFreq,
+        benchmark=benchmark,
+    )
+
+
+class FrequencyCompareRow(BaseModel):
+    frequency: RebalanceFrequency
+    cagr: float
+    mdd: float
+    sharpeRatio: float
+    volatility: float
+
+
+@app.get("/api/backtest/rebalance-comparison", response_model=list[FrequencyCompareRow])
+def rebalance_comparison(
+    tickers: str = Query(...),
+    weights: str = Query(...),
+    years: int = Query(5, ge=1, le=10),
+):
+    ticker_list = _parse_tickers(tickers)
+    weight_map = _parse_weight_map(ticker_list, weights)
+
+    try:
+        results = bt.compare_rebalance_frequencies(ticker_list, weight_map, years)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"비교를 계산하지 못했습니다: {exc}") from exc
+
+    return [
+        FrequencyCompareRow(
+            frequency=freq,  # type: ignore[arg-type]
+            cagr=round(m["cagr"] * 100, 2),
+            mdd=round(m["mdd"] * 100, 2),
+            sharpeRatio=round(m["sharpeRatio"], 2),
+            volatility=round(m["volatility"] * 100, 2),
+        )
+        for freq, m in results.items()
+    ]
+
+
+class StressTestResult(BaseModel):
+    label: str
+    start: str
+    end: str
+    cumulativeReturn: float
+    maxDrawdown: float
+    worstDay: float
+    perAssetReturn: dict[str, float]
+    correlation: dict[str, dict[str, float]]
+    tradingDays: int
+    dates: list[str]
+    portfolioIndex: list[float]
+
+
+StressPreset = Literal["covid2020", "ratehike2022"]
+
+
+@app.get("/api/scenario/stress-test", response_model=StressTestResult)
+def stress_test(
+    tickers: str = Query(...),
+    weights: str = Query(...),
+    preset: StressPreset = Query(...),
+):
+    ticker_list = _parse_tickers(tickers)
+    weight_map = _parse_weight_map(ticker_list, weights)
+
+    try:
+        result = sc.run_stress_test(ticker_list, weight_map, preset)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"스트레스 테스트를 계산하지 못했습니다: {exc}") from exc
+
+    return StressTestResult(
+        label=result["label"],
+        start=result["start"],
+        end=result["end"],
+        cumulativeReturn=round(result["cumulativeReturn"] * 100, 2),
+        maxDrawdown=round(result["maxDrawdown"] * 100, 2),
+        worstDay=round(result["worstDay"] * 100, 2),
+        perAssetReturn={k: round(v * 100, 2) for k, v in result["perAssetReturn"].items()},
+        correlation=result["correlation"],
+        tradingDays=result["tradingDays"],
+        dates=result["dates"],
+        portfolioIndex=result["portfolioIndex"],
+    )
+
+
+@app.get("/api/scenario/stress-presets")
+def stress_presets():
+    return sc.STRESS_PRESETS
+
+
+class MonteCarloResult(BaseModel):
+    percentiles: dict[str, float]
+    probPositive: float
+    meanReturn: float
+    worstCase: float
+    bestCase: float
+    distribution: str
+    years: int
+    simulations: int
+
+
+DistributionKind = Literal["normal", "bootstrap"]
+
+
+@app.get("/api/scenario/monte-carlo", response_model=MonteCarloResult)
+def monte_carlo(
+    tickers: str = Query(...),
+    weights: str = Query(...),
+    years: int = Query(10, ge=1, le=30),
+    simulations: int = Query(2000, ge=100, le=5000),
+    distribution: DistributionKind = Query("bootstrap"),
+    lookbackYears: int = Query(3, ge=1, le=10),
+):
+    ticker_list = _parse_tickers(tickers)
+    weight_map = _parse_weight_map(ticker_list, weights)
+    w = np.array([weight_map[t] for t in ticker_list])
+
+    try:
+        returns = dp.get_returns_matrix(ticker_list, years=lookbackYears)
+        mu, cov, resolved_tickers = opt.estimate_moments(returns)
+        # resolved_tickers는 returns.columns 순서와 같으므로 w도 같은 순서로 재정렬
+        order = [ticker_list.index(t) for t in resolved_tickers]
+        w_ordered = w[order]
+        result = sc.run_monte_carlo(
+            mu, cov, w_ordered, years, simulations, distribution, historical_returns=returns
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"몬테카를로 시뮬레이션을 계산하지 못했습니다: {exc}") from exc
+
+    return MonteCarloResult(
+        percentiles={k: round(v * 100, 2) for k, v in result["percentiles"].items()},
+        probPositive=round(result["probPositive"] * 100, 2),
+        meanReturn=round(result["meanReturn"] * 100, 2),
+        worstCase=round(result["worstCase"] * 100, 2),
+        bestCase=round(result["bestCase"] * 100, 2),
+        distribution=result["distribution"],
+        years=result["years"],
+        simulations=result["simulations"],
+    )
+
+
+class MomentsResult(BaseModel):
+    tickers: list[str]
+    expectedReturns: dict[str, float]
+    volatilities: dict[str, float]
+    correlation: dict[str, dict[str, float]]
+    lookbackYears: int
+
+
+@app.get("/api/moments", response_model=MomentsResult)
+def moments(tickers: str = Query(...), years: int = Query(3, ge=1, le=10)):
+    """What-if 슬라이더처럼 클라이언트에서 즉시 재계산할 때 쓰는 연환산 기대수익률/변동성/상관행렬."""
+    ticker_list = _parse_tickers(tickers)
+    try:
+        returns = dp.get_returns_matrix(ticker_list, years=years)
+        mu, cov, resolved_tickers = opt.estimate_moments(returns)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"통계치를 계산하지 못했습니다: {exc}") from exc
+
+    vols = np.sqrt(np.diag(cov))
+    corr = cov / np.outer(vols, vols)
+
+    return MomentsResult(
+        tickers=resolved_tickers,
+        expectedReturns={t: round(float(m) * 100, 2) for t, m in zip(resolved_tickers, mu)},
+        volatilities={t: round(float(v) * 100, 2) for t, v in zip(resolved_tickers, vols)},
+        correlation={
+            t1: {t2: round(float(corr[i, j]), 3) for j, t2 in enumerate(resolved_tickers)}
+            for i, t1 in enumerate(resolved_tickers)
+        },
+        lookbackYears=years,
     )
 
 

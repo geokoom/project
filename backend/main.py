@@ -6,7 +6,13 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+import data_pipeline as dp
+import optimizer as opt
+
 app = FastAPI(title="QUANTFOLIO Market Data API")
+
+RISK_FREE_RATE = 0.03
+OptimizationMethod = Literal["meanVariance", "minVariance", "riskParity"]
 
 app.add_middleware(
     CORSMiddleware,
@@ -130,6 +136,104 @@ def get_prices(tickers: str = Query(..., description="Comma-separated tickers"))
         except Exception as exc:  # noqa: BLE001 - surface upstream data errors as 502
             raise HTTPException(status_code=502, detail=f"{ticker}: {exc}") from exc
     return results
+
+
+def _parse_tickers(tickers: str) -> list[str]:
+    parsed = [t.strip() for t in tickers.split(",") if t.strip()]
+    if not parsed:
+        raise HTTPException(status_code=400, detail="tickers is required")
+    return parsed
+
+
+class OptimizeResult(BaseModel):
+    weights: dict[str, float]
+    expectedReturn: float
+    expectedVolatility: float
+    sharpeRatio: float
+    lookbackYears: int
+    tradingDays: int
+    asOf: str
+
+
+@app.get("/api/optimize", response_model=OptimizeResult)
+def optimize(
+    tickers: str = Query(..., description="Comma-separated tickers"),
+    method: OptimizationMethod = Query("meanVariance"),
+    riskAversion: float = Query(5.5, description="위험회피계수 λ (meanVariance에서만 사용)"),
+    years: int = Query(3, ge=1, le=10, description="lookback window (년)"),
+):
+    ticker_list = _parse_tickers(tickers)
+    try:
+        returns = dp.get_returns_matrix(ticker_list, years=years)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"히스토리컬 데이터를 불러오지 못했습니다: {exc}") from exc
+
+    if returns.shape[0] < 60:
+        raise HTTPException(status_code=502, detail="최적화에 필요한 공통 거래일 데이터가 부족합니다.")
+
+    mu, cov, resolved_tickers = opt.estimate_moments(returns)
+
+    if method == "meanVariance":
+        w = opt.mean_variance_weights(mu, cov, risk_aversion=riskAversion)
+    elif method == "minVariance":
+        w = opt.min_variance_weights(cov)
+    else:
+        w = opt.risk_parity_weights(cov)
+
+    expected_return, expected_vol = opt.portfolio_performance(w, mu, cov)
+    sharpe = (expected_return - RISK_FREE_RATE) / expected_vol if expected_vol > 0 else 0.0
+
+    return OptimizeResult(
+        weights={t: round(float(wi) * 100, 2) for t, wi in zip(resolved_tickers, w)},
+        expectedReturn=round(expected_return * 100, 2),
+        expectedVolatility=round(expected_vol * 100, 2),
+        sharpeRatio=round(sharpe, 2),
+        lookbackYears=years,
+        tradingDays=int(returns.shape[0]),
+        asOf=returns.index[-1].strftime("%Y-%m-%d"),
+    )
+
+
+class FrontierPoint(BaseModel):
+    expectedReturn: float
+    expectedVolatility: float
+
+
+class FrontierResult(BaseModel):
+    points: list[FrontierPoint]
+    lookbackYears: int
+    tradingDays: int
+
+
+@app.get("/api/efficient-frontier", response_model=FrontierResult)
+def efficient_frontier(
+    tickers: str = Query(..., description="Comma-separated tickers"),
+    years: int = Query(3, ge=1, le=10),
+    points: int = Query(20, ge=5, le=50),
+):
+    ticker_list = _parse_tickers(tickers)
+    try:
+        returns = dp.get_returns_matrix(ticker_list, years=years)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"히스토리컬 데이터를 불러오지 못했습니다: {exc}") from exc
+
+    if returns.shape[0] < 60:
+        raise HTTPException(status_code=502, detail="최적화에 필요한 공통 거래일 데이터가 부족합니다.")
+
+    mu, cov, _ = opt.estimate_moments(returns)
+    frontier_points = opt.efficient_frontier(mu, cov, n_points=points)
+
+    return FrontierResult(
+        points=[
+            FrontierPoint(
+                expectedReturn=round(p["expectedReturn"] * 100, 2),
+                expectedVolatility=round(p["expectedVolatility"] * 100, 2),
+            )
+            for p in frontier_points
+        ],
+        lookbackYears=years,
+        tradingDays=int(returns.shape[0]),
+    )
 
 
 @app.get("/api/health")

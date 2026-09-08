@@ -44,4 +44,5 @@ next-env.d.ts
 backend/.venv
 backend/__pycache__/
 backend/**/__pycache__/
+backend/data_cache/
 *.pyc

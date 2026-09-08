@@ -3,3 +3,7 @@ uvicorn[standard]
 pykrx
 yfinance
 pandas
+numpy
+scipy
+scikit-learn
+pyarrow

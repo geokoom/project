@@ -41,15 +41,45 @@ export const METHOD_LABELS: Record<OptimizationMethod, string> = {
   riskParity: "리스크패리티",
 };
 
-export const ETF_BY_CLASS: Record<
-  AssetClass,
-  { ticker: string; name: string; expenseRatio: number }
-> = {
-  domesticEquity: { ticker: "069500", name: "KODEX 200", expenseRatio: 0.15 },
-  intlEquity: { ticker: "360750", name: "TIGER 미국S&P500", expenseRatio: 0.07 },
-  domesticBond: { ticker: "152380", name: "KODEX 국고채10년", expenseRatio: 0.05 },
-  intlBond: { ticker: "305080", name: "TIGER 미국채10년선물", expenseRatio: 0.14 },
-  alternative: { ticker: "132030", name: "TIGER 골드선물(H)", expenseRatio: 0.68 },
+export type EtfInfo = {
+  ticker: string;
+  name: string;
+  expenseRatio: number;
+  /** KRX-listed tickers are priced via pykrx; US-listed tickers via yfinance. */
+  market: "KRX" | "US";
+};
+
+export const ETF_BY_CLASS: Record<AssetClass, EtfInfo> = {
+  domesticEquity: {
+    ticker: "069500",
+    name: "KODEX 200",
+    expenseRatio: 0.15,
+    market: "KRX",
+  },
+  intlEquity: {
+    ticker: "VOO",
+    name: "Vanguard S&P 500 ETF",
+    expenseRatio: 0.03,
+    market: "US",
+  },
+  domesticBond: {
+    ticker: "152380",
+    name: "KODEX 국고채10년",
+    expenseRatio: 0.05,
+    market: "KRX",
+  },
+  intlBond: {
+    ticker: "IEF",
+    name: "iShares 7-10 Year Treasury Bond ETF",
+    expenseRatio: 0.15,
+    market: "US",
+  },
+  alternative: {
+    ticker: "132030",
+    name: "TIGER 골드선물(H)",
+    expenseRatio: 0.68,
+    market: "KRX",
+  },
 };
 
 const ASSET_ASSUMPTIONS: Record<AssetClass, { expectedReturn: number; volatility: number }> = {

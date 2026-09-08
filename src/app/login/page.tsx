@@ -37,7 +37,7 @@ export default function LoginPage() {
     const nextErrors = validate();
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length === 0) {
-      router.push(hasCompletedOnboarding() ? "/recommend" : "/onboarding");
+      router.push(hasCompletedOnboarding() ? "/dashboard" : "/onboarding");
     }
   }
 

@@ -1,28 +1,39 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useOnboardingProfile, formatKRW } from "@/lib/onboarding";
-import { CLASS_COLORS, CLASS_LABELS, ASSET_CLASSES } from "@/lib/recommendation";
+import { formatKRW } from "@/lib/onboarding";
+import { useOnboardingProfile } from "@/hooks/use-onboarding-profile";
+import {
+  CLASS_COLORS,
+  CLASS_LABELS,
+  ASSET_CLASSES,
+  ASSET_CLASS_BY_TICKER,
+  ETF_INFO_BY_TICKER,
+  type AllocationWeights,
+  type AssetClass,
+} from "@/lib/recommendation";
 import { usePortfolioSnapshot } from "@/hooks/use-portfolio-snapshot";
-import { savePortfolio, type Holding } from "@/lib/portfolio";
+import { usePortfolioHealth } from "@/hooks/use-portfolio-health";
+import { useRebalancingSettings } from "@/hooks/use-rebalancing-settings";
+import { addRebalancingHistoryEntry, useRebalancingHistory } from "@/hooks/use-rebalancing-history";
+import { getHealthLevel, HEALTH_LEVEL_STYLES } from "@/lib/portfolio-health";
+import { CollapsibleClassGroup } from "@/components/ui/collapsible-class-group";
+import type { Holding } from "@/lib/portfolio";
+import { savePortfolio } from "@/app/actions/portfolio";
 import {
   STATUS_STYLES,
   TRADING_COST_RATE,
-  addRebalancingHistoryEntry,
   getRebalancingStatus,
   getThresholdTradeoffTable,
   isBreached,
-  saveRebalancingSettings,
-  useRebalancingHistory,
-  useRebalancingSettings,
   type ThresholdMethod,
   type ThresholdScope,
 } from "@/lib/rebalancing";
 
 export default function RebalancingPage() {
   const profile = useOnboardingProfile();
-  const settings = useRebalancingSettings();
+  const { settings, updateSettings } = useRebalancingSettings();
   const history = useRebalancingHistory();
   const {
     portfolio,
@@ -35,6 +46,7 @@ export default function RebalancingPage() {
     error,
     refresh,
   } = usePortfolioSnapshot();
+  const health = usePortfolioHealth(portfolio);
 
   const status = getRebalancingStatus(maxAbsDeviation);
 
@@ -46,7 +58,9 @@ export default function RebalancingPage() {
   const simulatorRows = useMemo(() => {
     if (!portfolio || !allPricesLoaded || totalCurrentValue === null) return [];
     return rows.map((r) => {
-      const targetValue = (portfolio.weights[r.assetClass] / 100) * totalCurrentValue;
+      const holdingsInClass = portfolio.holdings[r.assetClass].length;
+      const classTargetValue = (portfolio.weights[r.assetClass] / 100) * totalCurrentValue;
+      const targetValue = classTargetValue / holdingsInClass;
       const diffValue = targetValue - (r.currentValue ?? 0);
       const diffQuantity = r.price ? diffValue / r.price.priceKRW : 0;
       const estimatedCost = Math.abs(diffValue) * TRADING_COST_RATE;
@@ -56,33 +70,96 @@ export default function RebalancingPage() {
 
   const totalEstimatedCost = simulatorRows.reduce((sum, r) => sum + r.estimatedCost, 0);
 
-  function updateSettings(patch: Partial<typeof settings>) {
-    saveRebalancingSettings({ ...settings, ...patch });
-  }
+  const [isExecuting, setIsExecuting] = useState(false);
+  const [executeError, setExecuteError] = useState("");
 
-  function handleExecute() {
+  async function handleExecute() {
     if (!portfolio || simulatorRows.length === 0) return;
-    const holdings = {} as Record<(typeof ASSET_CLASSES)[number], Holding>;
+    const holdings = Object.fromEntries(ASSET_CLASSES.map((ac) => [ac, [] as Holding[]])) as Record<
+      AssetClass,
+      Holding[]
+    >;
     for (const r of simulatorRows) {
       if (!r.price) return;
-      holdings[r.assetClass] = {
+      holdings[r.assetClass].push({
         ticker: r.holding.ticker,
         quantity: r.targetValue / r.price.priceKRW,
         purchasePrice: r.price.priceKRW,
-      };
+      });
     }
-    savePortfolio({
-      ...portfolio,
-      holdings,
-      lastRebalancedAt: new Date().toISOString(),
-    });
-    addRebalancingHistoryEntry({
-      executedAt: new Date().toISOString(),
-      reason: "수동 실행",
-      maxDeviationPct: maxAbsDeviation,
-      executed: true,
-    });
-    refresh();
+    setIsExecuting(true);
+    setExecuteError("");
+    try {
+      await savePortfolio({
+        ...portfolio,
+        holdings,
+        lastRebalancedAt: new Date().toISOString(),
+      });
+      addRebalancingHistoryEntry({
+        executedAt: new Date().toISOString(),
+        reason: "수동 실행",
+        maxDeviationPct: maxAbsDeviation,
+        executed: true,
+      });
+      refresh();
+    } catch (err) {
+      setExecuteError(
+        err instanceof Error ? err.message : "리밸런싱을 실행하지 못했습니다. 잠시 후 다시 시도해주세요."
+      );
+    } finally {
+      setIsExecuting(false);
+    }
+  }
+
+  const [isOneClicking, setIsOneClicking] = useState(false);
+  const [oneClickError, setOneClickError] = useState("");
+
+  async function handleOneClickRebalance() {
+    const suggestedWeights = health.data?.suggestedWeights;
+    if (!portfolio || !suggestedWeights || !allPricesLoaded || totalCurrentValue === null) return;
+
+    const holdings = Object.fromEntries(ASSET_CLASSES.map((ac) => [ac, [] as Holding[]])) as Record<
+      AssetClass,
+      Holding[]
+    >;
+    const newWeights = Object.fromEntries(ASSET_CLASSES.map((ac) => [ac, 0])) as AllocationWeights;
+    for (const r of rows) {
+      const suggestedWeight = suggestedWeights[r.holding.ticker];
+      if (suggestedWeight === undefined || !r.price) return;
+      holdings[r.assetClass].push({
+        ticker: r.holding.ticker,
+        quantity: ((suggestedWeight / 100) * totalCurrentValue) / r.price.priceKRW,
+        purchasePrice: r.price.priceKRW,
+      });
+      newWeights[r.assetClass] += suggestedWeight;
+    }
+    for (const assetClass of ASSET_CLASSES) {
+      newWeights[assetClass] = Math.round(newWeights[assetClass] * 100) / 100;
+    }
+
+    setIsOneClicking(true);
+    setOneClickError("");
+    try {
+      await savePortfolio({
+        ...portfolio,
+        weights: newWeights,
+        holdings,
+        lastRebalancedAt: new Date().toISOString(),
+      });
+      addRebalancingHistoryEntry({
+        executedAt: new Date().toISOString(),
+        reason: "1-Click 저상관 리밸런싱",
+        maxDeviationPct: maxAbsDeviation,
+        executed: true,
+      });
+      refresh();
+    } catch (err) {
+      setOneClickError(
+        err instanceof Error ? err.message : "1-Click 리밸런싱을 실행하지 못했습니다. 잠시 후 다시 시도해주세요."
+      );
+    } finally {
+      setIsOneClicking(false);
+    }
   }
 
   if (!portfolio) {
@@ -137,6 +214,172 @@ export default function RebalancingPage() {
       {error && (
         <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-600">
           {error}
+        </div>
+      )}
+
+      {/* 포트폴리오 건강도 */}
+      <div className="rounded-2xl border border-neutral-200 bg-white/80 p-8 shadow-sm backdrop-blur">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-neutral-900">포트폴리오 건강도</h2>
+            <p className="mt-1 text-sm text-neutral-500">
+              보유 자산 간 상관관계를 현재 비중으로 가중평균해 점수화해요. 상관계수가 낮을수록(분산 효과가
+              클수록) 점수가 높아요.
+            </p>
+          </div>
+          {health.data && (
+            <span
+              className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-semibold ${HEALTH_LEVEL_STYLES[getHealthLevel(health.data.healthScore).level].badge}`}
+            >
+              {getHealthLevel(health.data.healthScore).label} · {health.data.healthScore}점
+            </span>
+          )}
+        </div>
+
+        {health.error && <p className="mt-4 text-sm text-rose-600">{health.error}</p>}
+
+        {health.data && (
+          <>
+            <div className="mt-5 h-2 w-full overflow-hidden rounded-full bg-neutral-100">
+              <div
+                className={`h-full rounded-full ${HEALTH_LEVEL_STYLES[getHealthLevel(health.data.healthScore).level].bar}`}
+                style={{ width: `${health.data.healthScore}%` }}
+              />
+            </div>
+
+            <div className="mt-6 flex flex-col gap-2">
+              {ASSET_CLASSES.map((assetClass) => {
+                const classAssets = health.data!.assets.filter(
+                  (a) => ASSET_CLASS_BY_TICKER[a.ticker] === assetClass
+                );
+                if (classAssets.length === 0) return null;
+                const elevatedCount = classAssets.filter((a) => a.isElevated).length;
+                return (
+                  <CollapsibleClassGroup
+                    key={assetClass}
+                    assetClass={assetClass}
+                    subtitle={`${classAssets.length}개 종목`}
+                    summary={
+                      elevatedCount > 0 ? (
+                        <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-600">
+                          변동성 급등 {elevatedCount}개
+                        </span>
+                      ) : (
+                        <span className="text-xs text-neutral-400">정상</span>
+                      )
+                    }
+                  >
+                    <div className="flex flex-col gap-3 py-1">
+                      {classAssets.map((a) => (
+                        <div key={a.ticker} className="flex items-center justify-between text-sm">
+                          <span className="text-neutral-700">
+                            {ETF_INFO_BY_TICKER[a.ticker]?.name ?? a.ticker}
+                            {a.isElevated && (
+                              <span className="ml-1.5 rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-600">
+                                변동성 급등
+                              </span>
+                            )}
+                          </span>
+                          <span className="shrink-0 text-neutral-500">
+                            최근 변동성 {a.recentVol}% (평소 {a.annualizedVol}% 대비 ×{a.volRatio})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </CollapsibleClassGroup>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {health.isLoading && !health.data && (
+          <p className="mt-4 text-sm text-neutral-400">상관관계와 변동성을 계산하는 중이에요...</p>
+        )}
+      </div>
+
+      {/* 1-Click 저상관 리밸런싱 제안 */}
+      {health.data?.suggestedWeights && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-8 shadow-sm backdrop-blur">
+          <h2 className="text-base font-semibold text-neutral-900">1-Click 리밸런싱 제안</h2>
+          <p className="mt-1 text-sm text-neutral-600">
+            변동성이 급등한 종목의 비중을 줄이고, 그 종목과 상관계수가 낮은 종목(같은 자산군
+            안이든 다른 자산군이든) 쪽으로 재배분하는 제안이에요.
+          </p>
+
+          <div className="mt-5 flex flex-col gap-2">
+            {ASSET_CLASSES.map((assetClass) => {
+              const holdings = portfolio.holdings[assetClass];
+              const currentPerTicker = portfolio.weights[assetClass] / holdings.length;
+              const classCurrent = portfolio.weights[assetClass];
+              const classSuggested = holdings.reduce(
+                (sum, h) => sum + (health.data!.suggestedWeights![h.ticker] ?? 0),
+                0
+              );
+              const classDelta = classSuggested - classCurrent;
+              return (
+                <CollapsibleClassGroup
+                  key={assetClass}
+                  assetClass={assetClass}
+                  subtitle={`${holdings.length}개 종목`}
+                  summary={
+                    <span className="text-sm font-semibold text-neutral-900">
+                      {classCurrent}% → {classSuggested.toFixed(2)}%{" "}
+                      <span className={classDelta >= 0 ? "text-rose-500" : "text-sky-600"}>
+                        ({classDelta >= 0 ? "+" : ""}
+                        {classDelta.toFixed(2)}%p)
+                      </span>
+                    </span>
+                  }
+                >
+                  <table className="w-full min-w-[380px] text-left text-sm">
+                    <thead>
+                      <tr className="text-xs text-neutral-400">
+                        <th className="py-2 font-medium">종목</th>
+                        <th className="py-2 text-right font-medium">현재 비중</th>
+                        <th className="py-2 text-right font-medium">제안 비중</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {holdings.map((holding) => {
+                        const suggested = health.data!.suggestedWeights![holding.ticker];
+                        if (suggested === undefined) return null;
+                        const delta = suggested - currentPerTicker;
+                        const etf = ETF_INFO_BY_TICKER[holding.ticker];
+                        return (
+                          <tr key={holding.ticker} className="border-t border-amber-100">
+                            <td className="py-2 text-neutral-700">{etf?.name ?? holding.ticker}</td>
+                            <td className="py-2 text-right text-neutral-500">
+                              {currentPerTicker.toFixed(2)}%
+                            </td>
+                            <td className="py-2 text-right font-semibold text-neutral-900">
+                              {suggested.toFixed(2)}%{" "}
+                              <span className={delta >= 0 ? "text-rose-500" : "text-sky-600"}>
+                                ({delta >= 0 ? "+" : ""}
+                                {delta.toFixed(2)}%p)
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </CollapsibleClassGroup>
+              );
+            })}
+          </div>
+
+          <div className="mt-5 flex flex-col items-end gap-1.5">
+            <button
+              type="button"
+              onClick={handleOneClickRebalance}
+              disabled={isOneClicking || !allPricesLoaded}
+              className="rounded-lg bg-neutral-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-400"
+            >
+              {isOneClicking ? "적용 중..." : "1-Click으로 리밸런싱"}
+            </button>
+            {oneClickError && <p className="text-xs text-rose-500">{oneClickError}</p>}
+          </div>
         </div>
       )}
 
@@ -328,7 +571,7 @@ export default function RebalancingPage() {
               </label>
             </div>
             <p className="mt-2 text-xs text-neutral-400">
-              알림 발송은 아직 준비 중이에요. 설정만 저장돼요.
+              실제 발송에는 서버 이메일/푸시 연동이 필요해요 — 연동 전까지는 설정만 저장돼요.
             </p>
           </div>
         </div>
@@ -390,42 +633,62 @@ export default function RebalancingPage() {
         </p>
         {simulatorRows.length > 0 ? (
           <>
-            <div className="mt-5 overflow-x-auto">
-              <table className="w-full min-w-[560px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-neutral-200 text-xs text-neutral-400">
-                    <th className="py-2 font-medium">종목명</th>
-                    <th className="py-2 text-right font-medium">매수/매도 금액</th>
-                    <th className="py-2 text-right font-medium">수량</th>
-                    <th className="py-2 text-right font-medium">예상 거래비용</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {simulatorRows.map((r) => (
-                    <tr key={r.assetClass} className="border-b border-neutral-100">
-                      <td className="py-2.5">
-                        <p className="font-medium text-neutral-900">{r.etf.name}</p>
-                        <p className="text-xs text-neutral-400">{CLASS_LABELS[r.assetClass]}</p>
-                      </td>
-                      <td
-                        className={`py-2.5 text-right font-semibold ${
-                          r.diffValue >= 0 ? "text-rose-500" : "text-sky-600"
+            <div className="mt-5 flex flex-col gap-2">
+              {ASSET_CLASSES.map((assetClass) => {
+                const classRows = simulatorRows.filter((r) => r.assetClass === assetClass);
+                if (classRows.length === 0) return null;
+                const classDiffValue = classRows.reduce((sum, r) => sum + r.diffValue, 0);
+                return (
+                  <CollapsibleClassGroup
+                    key={assetClass}
+                    assetClass={assetClass}
+                    subtitle={`${classRows.length}개 종목`}
+                    summary={
+                      <span
+                        className={`text-sm font-semibold ${
+                          classDiffValue >= 0 ? "text-rose-500" : "text-sky-600"
                         }`}
                       >
-                        {r.diffValue >= 0 ? "매수 " : "매도 "}
-                        {formatKRW(Math.round(Math.abs(r.diffValue)))}원
-                      </td>
-                      <td className="py-2.5 text-right text-neutral-600">
-                        {r.diffQuantity >= 0 ? "+" : ""}
-                        {r.diffQuantity.toFixed(3)}
-                      </td>
-                      <td className="py-2.5 text-right text-neutral-500">
-                        {formatKRW(Math.round(r.estimatedCost))}원
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                        {classDiffValue >= 0 ? "매수 " : "매도 "}
+                        {formatKRW(Math.round(Math.abs(classDiffValue)))}원
+                      </span>
+                    }
+                  >
+                    <table className="w-full min-w-[480px] text-left text-sm">
+                      <thead>
+                        <tr className="text-xs text-neutral-400">
+                          <th className="py-2 font-medium">종목명</th>
+                          <th className="py-2 text-right font-medium">매수/매도 금액</th>
+                          <th className="py-2 text-right font-medium">수량</th>
+                          <th className="py-2 text-right font-medium">예상 거래비용</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {classRows.map((r) => (
+                          <tr key={r.holding.ticker} className="border-t border-neutral-50">
+                            <td className="py-2 font-medium text-neutral-900">{r.etf.name}</td>
+                            <td
+                              className={`py-2 text-right font-semibold ${
+                                r.diffValue >= 0 ? "text-rose-500" : "text-sky-600"
+                              }`}
+                            >
+                              {r.diffValue >= 0 ? "매수 " : "매도 "}
+                              {formatKRW(Math.round(Math.abs(r.diffValue)))}원
+                            </td>
+                            <td className="py-2 text-right text-neutral-600">
+                              {r.diffQuantity >= 0 ? "+" : ""}
+                              {r.diffQuantity.toFixed(3)}
+                            </td>
+                            <td className="py-2 text-right text-neutral-500">
+                              {formatKRW(Math.round(r.estimatedCost))}원
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </CollapsibleClassGroup>
+                );
+              })}
             </div>
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-200 pt-5">
               <p className="text-sm text-neutral-600">
@@ -434,13 +697,17 @@ export default function RebalancingPage() {
                   {formatKRW(Math.round(totalEstimatedCost))}원
                 </span>
               </p>
-              <button
-                type="button"
-                onClick={handleExecute}
-                className="rounded-lg bg-neutral-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800"
-              >
-                지금 리밸런싱 실행
-              </button>
+              <div className="flex flex-col items-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleExecute}
+                  disabled={isExecuting}
+                  className="rounded-lg bg-neutral-900 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:bg-neutral-400"
+                >
+                  {isExecuting ? "실행 중..." : "지금 리밸런싱 실행"}
+                </button>
+                {executeError && <p className="text-xs text-rose-500">{executeError}</p>}
+              </div>
             </div>
           </>
         ) : (

@@ -21,6 +21,9 @@ type ResultSummaryProps = {
   initialAmount: number;
   hasMonthlyContribution: boolean;
   monthlyAmount: number;
+  saveStatus: "saving" | "error" | "done";
+  saveErrorMessage: string;
+  onRetry: () => void;
 };
 
 export function ResultSummary({
@@ -30,6 +33,9 @@ export function ResultSummary({
   initialAmount,
   hasMonthlyContribution,
   monthlyAmount,
+  saveStatus,
+  saveErrorMessage,
+  onRetry,
 }: ResultSummaryProps) {
   const { grade, label } = getRiskGrade(riskScore);
   const lambda = getRiskAversionCoefficient(riskScore);
@@ -107,12 +113,31 @@ export function ResultSummary({
         </div>
       )}
 
-      <Link
-        href="/recommend"
-        className="block w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-center text-sm font-semibold text-white transition-colors hover:bg-neutral-800"
-      >
-        포트폴리오 추천 받기
-      </Link>
+      {saveStatus === "saving" && (
+        <div className="w-full rounded-lg bg-neutral-100 px-4 py-2.5 text-center text-sm text-neutral-500">
+          프로필 저장 중...
+        </div>
+      )}
+      {saveStatus === "error" && (
+        <div className="flex flex-col gap-2">
+          <p className="text-center text-xs text-rose-500">{saveErrorMessage}</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="block w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-center text-sm font-semibold text-white transition-colors hover:bg-neutral-800"
+          >
+            다시 시도
+          </button>
+        </div>
+      )}
+      {saveStatus === "done" && (
+        <Link
+          href="/recommend"
+          className="block w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-center text-sm font-semibold text-white transition-colors hover:bg-neutral-800"
+        >
+          포트폴리오 추천 받기
+        </Link>
+      )}
     </div>
   );
 }

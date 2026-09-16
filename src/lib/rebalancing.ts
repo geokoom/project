@@ -1,5 +1,3 @@
-import { useSyncExternalStore } from "react";
-
 export type RebalancingStatus = "normal" | "watch" | "action";
 
 export const STATUS_STYLES: Record<
@@ -47,50 +45,8 @@ export const DEFAULT_REBALANCING_SETTINGS: RebalancingSettings = {
   alertPush: false,
 };
 
-const SETTINGS_KEY = "quantfolio_rebalancing_settings";
-
-export function saveRebalancingSettings(settings: RebalancingSettings): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  window.dispatchEvent(new StorageEvent("storage", { key: SETTINGS_KEY }));
-}
-
-let cachedSettingsRaw: string | null = null;
-let cachedSettings: RebalancingSettings = DEFAULT_REBALANCING_SETTINGS;
-
-export function getRebalancingSettings(): RebalancingSettings {
-  if (typeof window === "undefined") return DEFAULT_REBALANCING_SETTINGS;
-  const raw = window.localStorage.getItem(SETTINGS_KEY);
-  if (raw !== cachedSettingsRaw) {
-    cachedSettingsRaw = raw;
-    try {
-      cachedSettings = raw
-        ? { ...DEFAULT_REBALANCING_SETTINGS, ...(JSON.parse(raw) as RebalancingSettings) }
-        : DEFAULT_REBALANCING_SETTINGS;
-    } catch {
-      cachedSettings = DEFAULT_REBALANCING_SETTINGS;
-    }
-  }
-  return cachedSettings;
-}
-
-function subscribe(key: string) {
-  return (onChange: () => void): (() => void) => {
-    const handler = (e: StorageEvent) => {
-      if (!e.key || e.key === key) onChange();
-    };
-    window.addEventListener("storage", handler);
-    return () => window.removeEventListener("storage", handler);
-  };
-}
-
-export function useRebalancingSettings(): RebalancingSettings {
-  return useSyncExternalStore(
-    subscribe(SETTINGS_KEY),
-    getRebalancingSettings,
-    () => DEFAULT_REBALANCING_SETTINGS
-  );
-}
+// 설정 자체는 rebalancing_settings 테이블에 저장한다
+// (src/app/actions/rebalancing-settings.ts + src/hooks/use-rebalancing-settings.ts 참고).
 
 /** 자산군의 이탈이 설정된 임계값을 넘었는지 판단한다. */
 export function isBreached(
@@ -104,59 +60,6 @@ export function isBreached(
   if (targetWeight <= 0) return false;
   const relativeDeviation = (Math.abs(deviationPct) / targetWeight) * 100;
   return relativeDeviation > settings.threshold;
-}
-
-// ---------------------------------------------------------------------------
-// 리밸런싱 히스토리
-// ---------------------------------------------------------------------------
-
-export type RebalancingHistoryEntry = {
-  id: string;
-  executedAt: string;
-  reason: string;
-  maxDeviationPct: number;
-  executed: boolean;
-};
-
-const HISTORY_KEY = "quantfolio_rebalancing_history";
-const MAX_HISTORY_ENTRIES = 20;
-
-// Stable empty-array reference: useSyncExternalStore compares snapshots with
-// Object.is, so a fresh `[]` literal on every call would look like a change
-// every render and trigger React's "getServerSnapshot should be cached" loop.
-const EMPTY_HISTORY: RebalancingHistoryEntry[] = [];
-
-let cachedHistoryRaw: string | null = null;
-let cachedHistory: RebalancingHistoryEntry[] = EMPTY_HISTORY;
-
-export function getRebalancingHistory(): RebalancingHistoryEntry[] {
-  if (typeof window === "undefined") return EMPTY_HISTORY;
-  const raw = window.localStorage.getItem(HISTORY_KEY);
-  if (raw !== cachedHistoryRaw) {
-    cachedHistoryRaw = raw;
-    try {
-      cachedHistory = raw ? (JSON.parse(raw) as RebalancingHistoryEntry[]) : EMPTY_HISTORY;
-    } catch {
-      cachedHistory = EMPTY_HISTORY;
-    }
-  }
-  return cachedHistory;
-}
-
-export function addRebalancingHistoryEntry(
-  entry: Omit<RebalancingHistoryEntry, "id">
-): void {
-  if (typeof window === "undefined") return;
-  const next = [{ ...entry, id: crypto.randomUUID() }, ...getRebalancingHistory()].slice(
-    0,
-    MAX_HISTORY_ENTRIES
-  );
-  window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-  window.dispatchEvent(new StorageEvent("storage", { key: HISTORY_KEY }));
-}
-
-export function useRebalancingHistory(): RebalancingHistoryEntry[] {
-  return useSyncExternalStore(subscribe(HISTORY_KEY), getRebalancingHistory, () => EMPTY_HISTORY);
 }
 
 // ---------------------------------------------------------------------------

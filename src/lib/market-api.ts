@@ -1,4 +1,12 @@
+import { ASSET_CLASSES, type AllocationWeights, type AssetClass } from "@/lib/recommendation";
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+
+function classTickersQuery(classTickers: Record<AssetClass, string[]>): Record<string, string> {
+  return Object.fromEntries(
+    ASSET_CLASSES.map((assetClass) => [assetClass, classTickers[assetClass].join(",")])
+  );
+}
 
 export type PricePoint = {
   ticker: string;
@@ -27,7 +35,7 @@ export async function fetchPrices(tickers: string[]): Promise<PricePoint[]> {
 export type OptimizeMethod = "meanVariance" | "minVariance" | "riskParity";
 
 export type OptimizeResult = {
-  weights: Record<string, number>;
+  weights: AllocationWeights;
   expectedReturn: number;
   expectedVolatility: number;
   sharpeRatio: number;
@@ -37,13 +45,13 @@ export type OptimizeResult = {
 };
 
 export async function fetchOptimize(params: {
-  tickers: string[];
+  classTickers: Record<AssetClass, string[]>;
   method: OptimizeMethod;
   riskAversion: number;
   years: number;
 }): Promise<OptimizeResult> {
   const query = new URLSearchParams({
-    tickers: params.tickers.join(","),
+    ...classTickersQuery(params.classTickers),
     method: params.method,
     riskAversion: String(params.riskAversion),
     years: String(params.years),
@@ -60,12 +68,12 @@ export type FrontierResult = {
 };
 
 export async function fetchEfficientFrontier(params: {
-  tickers: string[];
+  classTickers: Record<AssetClass, string[]>;
   years: number;
   points?: number;
 }): Promise<FrontierResult> {
   const query = new URLSearchParams({
-    tickers: params.tickers.join(","),
+    ...classTickersQuery(params.classTickers),
     years: String(params.years),
     points: String(params.points ?? 20),
   });
@@ -194,5 +202,108 @@ export async function fetchMonteCarlo(params: {
   });
   if (params.goalAmount) query.set("goalAmount", String(params.goalAmount));
   return getJson(`/api/monte-carlo?${query.toString()}`);
+}
+
+// ---------------------------------------------------------------------------
+// 포트폴리오 건강도 (상관관계 기반)
+// ---------------------------------------------------------------------------
+
+export type PortfolioHealthAsset = {
+  ticker: string;
+  weight: number;
+  annualizedVol: number;
+  recentVol: number;
+  volRatio: number;
+  isElevated: boolean;
+};
+
+export type PortfolioHealthResult = {
+  tickers: string[];
+  correlationMatrix: number[][];
+  assets: PortfolioHealthAsset[];
+  healthScore: number;
+  suggestedWeights: Record<string, number> | null;
+  lookbackYears: number;
+  recentWindowDays: number;
+  asOf: string;
+};
+
+export async function fetchPortfolioHealth(params: {
+  tickers: string[];
+  weights: Record<string, number>;
+  years?: number;
+  recentWindowDays?: number;
+}): Promise<PortfolioHealthResult> {
+  const query = new URLSearchParams({
+    tickers: params.tickers.join(","),
+    weights: weightsQuery(params.tickers, params.weights),
+    years: String(params.years ?? 3),
+    recentWindowDays: String(params.recentWindowDays ?? 20),
+  });
+  return getJson(`/api/portfolio-health?${query.toString()}`);
+}
+
+// ---------------------------------------------------------------------------
+// 분석 리포트 (리스크 기여도 / 기간별 수익 기여도 분해)
+// ---------------------------------------------------------------------------
+
+export type RiskContributionAsset = {
+  ticker: string;
+  weight: number;
+  riskContributionPct: number;
+  volContributionPct: number;
+};
+
+export type RiskContributionResult = {
+  assets: RiskContributionAsset[];
+  portfolioVolatility: number;
+  lookbackYears: number;
+  asOf: string;
+};
+
+export async function fetchRiskContribution(params: {
+  tickers: string[];
+  weights: Record<string, number>;
+  years?: number;
+}): Promise<RiskContributionResult> {
+  const query = new URLSearchParams({
+    tickers: params.tickers.join(","),
+    weights: weightsQuery(params.tickers, params.weights),
+    years: String(params.years ?? 3),
+  });
+  return getJson(`/api/report/risk-contribution?${query.toString()}`);
+}
+
+export type ReturnContributionPeriodKey = "1m" | "3m" | "6m" | "1y";
+
+export type ReturnContributionAsset = {
+  ticker: string;
+  assetReturn: number;
+  contribution: number;
+};
+
+export type ReturnContributionPeriod = {
+  period: ReturnContributionPeriodKey;
+  startDate: string;
+  portfolioReturn: number;
+  assets: ReturnContributionAsset[];
+};
+
+export type ReturnContributionResult = {
+  periods: ReturnContributionPeriod[];
+  asOf: string;
+};
+
+export async function fetchReturnContribution(params: {
+  tickers: string[];
+  weights: Record<string, number>;
+  years?: number;
+}): Promise<ReturnContributionResult> {
+  const query = new URLSearchParams({
+    tickers: params.tickers.join(","),
+    weights: weightsQuery(params.tickers, params.weights),
+    years: String(params.years ?? 2),
+  });
+  return getJson(`/api/report/return-contribution?${query.toString()}`);
 }
 

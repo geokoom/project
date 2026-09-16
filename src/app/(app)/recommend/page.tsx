@@ -3,16 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  getRiskAversionCoefficient,
-  getRiskGrade,
-  useOnboardingProfile,
-} from "@/lib/onboarding";
+import { getRiskAversionCoefficient, getRiskGrade } from "@/lib/onboarding";
+import { useOnboardingProfile } from "@/hooks/use-onboarding-profile";
 import {
   ASSET_CLASSES,
-  CLASS_COLORS,
-  CLASS_LABELS,
-  ETF_BY_CLASS,
+  ETF_CANDIDATES_BY_CLASS,
   METHOD_LABELS,
   getAchievability,
   type AchievabilityLevel,
@@ -26,8 +21,10 @@ import {
   fetchPrices,
   type FrontierPoint,
 } from "@/lib/market-api";
-import { savePortfolio, type Holding } from "@/lib/portfolio";
+import type { Holding } from "@/lib/portfolio";
+import { savePortfolio } from "@/app/actions/portfolio";
 import { AllocationDonut } from "@/components/recommend/allocation-donut";
+import { AllocationByClass } from "@/components/recommend/allocation-by-class";
 import { EfficientFrontierChart } from "@/components/recommend/efficient-frontier-chart";
 
 const METHODS: OptimizationMethod[] = ["meanVariance", "minVariance", "riskParity"];
@@ -39,14 +36,13 @@ const ACHIEVABILITY_STYLES: Record<AchievabilityLevel, string> = {
   low: "bg-sky-100 text-sky-700",
 };
 
-const MARKET_LABELS: Record<"KRX" | "US", string> = { KRX: "국내", US: "해외" };
-
-function weightsFromResult(weightsByTicker: Record<string, number>): AllocationWeights {
-  const result = {} as AllocationWeights;
-  for (const assetClass of ASSET_CLASSES) {
-    result[assetClass] = weightsByTicker[ETF_BY_CLASS[assetClass].ticker] ?? 0;
-  }
-  return result;
+function classTickers(): Record<AssetClass, string[]> {
+  return Object.fromEntries(
+    ASSET_CLASSES.map((assetClass) => [
+      assetClass,
+      ETF_CANDIDATES_BY_CLASS[assetClass].map((etf) => etf.ticker),
+    ])
+  ) as Record<AssetClass, string[]>;
 }
 
 export default function RecommendPage() {
@@ -87,13 +83,17 @@ export default function RecommendPage() {
       setIsLoading(true);
       setLoadError("");
       try {
-        const tickers = ASSET_CLASSES.map((assetClass) => ETF_BY_CLASS[assetClass].ticker);
         const [optimizeResult, frontierResult] = await Promise.all([
-          fetchOptimize({ tickers, method, riskAversion: riskAversion!, years: lookbackYears }),
-          fetchEfficientFrontier({ tickers, years: lookbackYears }),
+          fetchOptimize({
+            classTickers: classTickers(),
+            method,
+            riskAversion: riskAversion!,
+            years: lookbackYears,
+          }),
+          fetchEfficientFrontier({ classTickers: classTickers(), years: lookbackYears }),
         ]);
         if (cancelled) return;
-        setWeights(weightsFromResult(optimizeResult.weights));
+        setWeights(optimizeResult.weights);
         setExpectedReturn(optimizeResult.expectedReturn);
         setExpectedVolatility(optimizeResult.expectedVolatility);
         setSharpeRatio(optimizeResult.sharpeRatio);
@@ -123,24 +123,29 @@ export default function RecommendPage() {
     setIsConfirming(true);
     setConfirmError("");
     try {
-      const tickers = ASSET_CLASSES.map((assetClass) => ETF_BY_CLASS[assetClass].ticker);
-      const prices = await fetchPrices(tickers);
+      const allTickers = ASSET_CLASSES.flatMap((assetClass) =>
+        ETF_CANDIDATES_BY_CLASS[assetClass].map((etf) => etf.ticker)
+      );
+      const prices = await fetchPrices(allTickers);
       const priceByTicker = new Map(prices.map((p) => [p.ticker, p]));
 
-      const holdings = {} as Record<AssetClass, Holding>;
+      const holdings = {} as Record<AssetClass, Holding[]>;
       for (const assetClass of ASSET_CLASSES) {
-        const etf = ETF_BY_CLASS[assetClass];
-        const price = priceByTicker.get(etf.ticker);
-        if (!price) throw new Error(`${etf.ticker} 시세를 찾을 수 없습니다.`);
-        const targetValue = (weights[assetClass] / 100) * profile.initialAmount;
-        holdings[assetClass] = {
-          ticker: etf.ticker,
-          quantity: targetValue / price.priceKRW,
-          purchasePrice: price.priceKRW,
-        };
+        const candidates = ETF_CANDIDATES_BY_CLASS[assetClass];
+        const classTargetValue = (weights[assetClass] / 100) * profile.initialAmount;
+        const perTickerValue = classTargetValue / candidates.length;
+        holdings[assetClass] = candidates.map((etf) => {
+          const price = priceByTicker.get(etf.ticker);
+          if (!price) throw new Error(`${etf.ticker} 시세를 찾을 수 없습니다.`);
+          return {
+            ticker: etf.ticker,
+            quantity: perTickerValue / price.priceKRW,
+            purchasePrice: price.priceKRW,
+          };
+        });
       }
 
-      savePortfolio({
+      await savePortfolio({
         method,
         weights,
         initialAmount: profile.initialAmount,
@@ -255,52 +260,15 @@ export default function RecommendPage() {
             <div className="mt-5">
               <AllocationDonut weights={weights} />
             </div>
+            <p className="mt-5 text-xs text-neutral-400">
+              자산군 비중은 위험 선호도로 계산하고, 그 안에서는 성격이 다른 대표 종목 5개에
+              균등분산해서 담아요 — 종목 하나에 쏠리는 리스크를 줄이기 위해서예요.
+            </p>
 
-            <div className="mt-8 overflow-x-auto">
-              <table className="w-full min-w-[480px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-neutral-200 text-xs text-neutral-400">
-                    <th className="py-2 font-medium">티커</th>
-                    <th className="py-2 font-medium">종목명</th>
-                    <th className="py-2 font-medium">자산군</th>
-                    <th className="py-2 font-medium">시장</th>
-                    <th className="py-2 text-right font-medium">비중</th>
-                    <th className="py-2 text-right font-medium">운용보수</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ASSET_CLASSES.map((assetClass) => {
-                    const etf = ETF_BY_CLASS[assetClass];
-                    return (
-                      <tr key={assetClass} className="border-b border-neutral-100">
-                        <td className="py-2.5 text-neutral-500">{etf.ticker}</td>
-                        <td className="py-2.5 font-medium text-neutral-900">{etf.name}</td>
-                        <td className="py-2.5 text-neutral-500">
-                          <span className="flex items-center gap-1.5">
-                            <span
-                              className="h-2 w-2 rounded-full"
-                              style={{ backgroundColor: CLASS_COLORS[assetClass] }}
-                            />
-                            {CLASS_LABELS[assetClass]}
-                          </span>
-                        </td>
-                        <td className="py-2.5 text-neutral-500">
-                          <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs">
-                            {MARKET_LABELS[etf.market]}
-                          </span>
-                        </td>
-                        <td className="py-2.5 text-right font-semibold text-neutral-900">
-                          {weights[assetClass]}%
-                        </td>
-                        <td className="py-2.5 text-right text-neutral-500">
-                          {etf.expenseRatio.toFixed(2)}%
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <p className="mt-6 text-sm text-neutral-500">
+              자산군을 눌러서 그 안에 담길 개별 종목을 확인할 수 있어요.
+            </p>
+            <AllocationByClass weights={weights} />
             {asOf && (
               <p className="mt-3 text-xs text-neutral-400">최근 시세 기준일: {asOf}</p>
             )}

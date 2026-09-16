@@ -1,10 +1,15 @@
 import type { ReactNode } from "react";
 import { Sidebar } from "@/components/dashboard/sidebar";
+import { getUser } from "@/lib/dal";
 
-export default function AppLayout({ children }: { children: ReactNode }) {
+export default async function AppLayout({ children }: { children: ReactNode }) {
+  const user = await getUser();
+
   return (
     <div className="flex min-h-screen flex-col bg-neutral-50 md:flex-row">
-      <Sidebar />
+      <div className="no-print contents">
+        <Sidebar user={user} />
+      </div>
       <div className="relative flex-1 overflow-hidden">
         <div className="pointer-events-none absolute inset-0 -z-10">
           <div

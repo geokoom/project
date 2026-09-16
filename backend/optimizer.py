@@ -19,9 +19,27 @@ import pandas as pd
 from scipy.optimize import minimize
 from sklearn.covariance import LedoitWolf
 
+import data_pipeline as dp
+
 TRADING_DAYS_PER_YEAR = 252
 MAX_WEIGHT = 0.6
 MIN_WEIGHT = 0.03
+
+
+def build_class_returns(class_tickers: dict[str, list[str]], years: int = 3) -> pd.DataFrame:
+    """자산군별 후보 종목들의 동일가중 평균 수익률로 '자산군 수익률' 시계열을 만든다.
+
+    자산군 비중은 종목 하나가 아니라 후보 5종목에 균등분산해서 담기로 했으므로,
+    최적화(평균분산/최소분산/리스크패리티)도 임의로 고른 대표 종목 하나가 아니라
+    이 균등분산 전략의 실제 수익률 특성을 반영해야 한다. 각 자산군의 후보
+    종목들을 동일가중 평균해 '자산군 수익률'을 만들고, 그 결과를 기존
+    estimate_moments에 그대로 넣는다.
+    """
+    class_series = {}
+    for class_name, tickers in class_tickers.items():
+        returns = dp.get_returns_matrix(tickers, years=years)
+        class_series[class_name] = returns.mean(axis=1)
+    return pd.DataFrame(class_series).dropna(how="any")
 
 
 def estimate_moments(returns: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, list[str]]:

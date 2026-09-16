@@ -1,45 +1,13 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { useActionState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
 import { TextField } from "@/components/ui/text-field";
-import { hasCompletedOnboarding } from "@/lib/onboarding";
-
-type FormErrors = {
-  email?: string;
-  password?: string;
-};
+import { login } from "@/app/actions/auth";
 
 export default function LoginPage() {
-  const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [rememberMe, setRememberMe] = useState(false);
-  const [errors, setErrors] = useState<FormErrors>({});
-
-  function validate(): FormErrors {
-    const next: FormErrors = {};
-    if (!email) {
-      next.email = "이메일을 입력해주세요.";
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      next.email = "올바른 이메일 형식이 아닙니다.";
-    }
-    if (!password) {
-      next.password = "비밀번호를 입력해주세요.";
-    }
-    return next;
-  }
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const nextErrors = validate();
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length === 0) {
-      router.push(hasCompletedOnboarding() ? "/dashboard" : "/onboarding");
-    }
-  }
+  const [state, action, pending] = useActionState(login, undefined);
 
   return (
     <AuthCard
@@ -49,34 +17,33 @@ export default function LoginPage() {
       footerLinkText="회원가입"
       footerLinkHref="/signup"
     >
-      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+      <form action={action} className="flex flex-col gap-5">
         <TextField
           id="email"
+          name="email"
           label="이메일"
           type="email"
           placeholder="you@example.com"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          error={errors.email}
+          error={state?.errors?.email?.[0]}
           autoComplete="email"
         />
         <TextField
           id="password"
+          name="password"
           label="비밀번호"
           type="password"
           placeholder="비밀번호를 입력하세요"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          error={errors.password}
+          error={state?.errors?.password?.[0]}
           autoComplete="current-password"
         />
+
+        {state?.message && <p className="text-xs text-red-500">{state.message}</p>}
 
         <div className="flex items-center justify-between text-sm">
           <label className="flex items-center gap-2 text-neutral-600">
             <input
               type="checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
+              name="rememberMe"
               className="h-4 w-4 rounded border-neutral-300 text-neutral-900 focus:ring-neutral-900"
             />
             로그인 상태 유지
@@ -91,9 +58,10 @@ export default function LoginPage() {
 
         <button
           type="submit"
-          className="w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800"
+          disabled={pending}
+          className="w-full rounded-lg bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
         >
-          로그인
+          {pending ? "로그인 중..." : "로그인"}
         </button>
       </form>
     </AuthCard>

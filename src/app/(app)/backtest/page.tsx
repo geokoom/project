@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { usePortfolio } from "@/lib/portfolio";
-import { useOnboardingProfile } from "@/lib/onboarding";
-import { ASSET_CLASSES, ETF_BY_CLASS } from "@/lib/recommendation";
+import { usePortfolio } from "@/hooks/use-portfolio";
+import { useOnboardingProfile } from "@/hooks/use-onboarding-profile";
+import { ASSET_CLASSES } from "@/lib/recommendation";
 import {
   fetchBacktest,
   fetchMonteCarlo,
@@ -39,17 +39,24 @@ const BENCHMARK_LABELS: Record<BenchmarkKey, string> = {
   sp500: "S&P500",
 };
 
-function tickersAndWeights(portfolio: NonNullable<ReturnType<typeof usePortfolio>>) {
-  const tickers = ASSET_CLASSES.map((ac) => ETF_BY_CLASS[ac].ticker);
+type Portfolio = NonNullable<ReturnType<typeof usePortfolio>["portfolio"]>;
+
+function tickersAndWeights(portfolio: Portfolio) {
+  const tickers: string[] = [];
   const weights: Record<string, number> = {};
   for (const ac of ASSET_CLASSES) {
-    weights[ETF_BY_CLASS[ac].ticker] = portfolio.weights[ac] / 100;
+    const holdings = portfolio.holdings[ac];
+    const classWeight = portfolio.weights[ac] / 100;
+    for (const holding of holdings) {
+      tickers.push(holding.ticker);
+      weights[holding.ticker] = classWeight / holdings.length;
+    }
   }
   return { tickers, weights };
 }
 
 export default function BacktestPage() {
-  const portfolio = usePortfolio();
+  const { portfolio } = usePortfolio();
   const [tab, setTab] = useState<"backtest" | "montecarlo">("backtest");
 
   if (!portfolio) {
@@ -107,7 +114,7 @@ export default function BacktestPage() {
   );
 }
 
-function BacktestTab({ portfolio }: { portfolio: NonNullable<ReturnType<typeof usePortfolio>> }) {
+function BacktestTab({ portfolio }: { portfolio: Portfolio }) {
   const [years, setYears] = useState(5);
   const [rebalanceFreq, setRebalanceFreq] = useState<RebalanceFrequency>("quarterly");
   const [benchmark, setBenchmark] = useState<BenchmarkKey>("kospi");
@@ -332,7 +339,7 @@ function BacktestTab({ portfolio }: { portfolio: NonNullable<ReturnType<typeof u
 const SIMULATION_YEAR_OPTIONS = [5, 10, 20, 30];
 const SIMULATION_COUNT_OPTIONS = [500, 1000];
 
-function MonteCarloTab({ portfolio }: { portfolio: NonNullable<ReturnType<typeof usePortfolio>> }) {
+function MonteCarloTab({ portfolio }: { portfolio: Portfolio }) {
   const profile = useOnboardingProfile();
   const { tickers, weights } = useMemo(() => tickersAndWeights(portfolio), [portfolio]);
 

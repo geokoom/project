@@ -11,6 +11,9 @@ import {
   ScaleIcon,
 } from "@/components/dashboard/nav-icons";
 import type { ComponentType, SVGProps } from "react";
+import { logout } from "@/app/actions/auth";
+
+type SidebarUser = { id: number; fullName: string; email: string } | null;
 
 type NavItem = {
   href: string;
@@ -43,7 +46,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/settings", label: "설정", description: "프로필 · 알림 · 연동", icon: GearIcon },
 ];
 
-export function Sidebar() {
+export function Sidebar({ user }: { user?: SidebarUser }) {
   const pathname = usePathname();
 
   return (
@@ -85,6 +88,22 @@ export function Sidebar() {
           );
         })}
       </nav>
+      {user && (
+        <div className="flex items-center justify-between gap-3 border-t border-neutral-200 px-5 py-4">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium text-neutral-900">{user.fullName}</p>
+            <p className="truncate text-xs text-neutral-500">{user.email}</p>
+          </div>
+          <form action={logout}>
+            <button
+              type="submit"
+              className="shrink-0 rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100"
+            >
+              로그아웃
+            </button>
+          </form>
+        </div>
+      )}
     </aside>
   );
 }

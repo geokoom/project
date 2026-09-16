@@ -7,7 +7,8 @@ import { RiskSurveyStep } from "@/components/onboarding/risk-survey-step";
 import { ReturnHorizonStep } from "@/components/onboarding/return-horizon-step";
 import { AmountStep } from "@/components/onboarding/amount-step";
 import { ResultSummary } from "@/components/onboarding/result-summary";
-import { markOnboardingCompleted, riskQuestions, saveOnboardingProfile } from "@/lib/onboarding";
+import { riskQuestions } from "@/lib/onboarding";
+import { saveOnboardingProfile } from "@/app/actions/onboarding";
 
 const STEP_LABELS = ["위험 선호도", "수익률·기간", "투자 금액", "결과 확인"];
 
@@ -25,20 +26,43 @@ export default function OnboardingPage() {
   const isStep1Valid = Object.keys(riskAnswers).length === riskQuestions.length;
   const isStep3Valid = initialAmount > 0 && (!hasMonthlyContribution || monthlyAmount > 0);
 
+  const [saveStatus, setSaveStatus] = useState<"saving" | "error" | "done">("saving");
+  const [saveErrorMessage, setSaveErrorMessage] = useState("");
+  const [saveAttempt, setSaveAttempt] = useState(0);
+
   useEffect(() => {
-    if (step === 4) {
-      saveOnboardingProfile({
-        riskScore,
-        targetReturn,
-        investmentHorizon,
-        initialAmount,
-        hasMonthlyContribution,
-        monthlyAmount,
-      });
-      markOnboardingCompleted();
+    if (step !== 4) return;
+    let cancelled = false;
+
+    async function persist() {
+      setSaveStatus("saving");
+      setSaveErrorMessage("");
+      try {
+        await saveOnboardingProfile({
+          riskScore,
+          targetReturn,
+          investmentHorizon,
+          initialAmount,
+          hasMonthlyContribution,
+          monthlyAmount,
+        });
+        if (!cancelled) setSaveStatus("done");
+      } catch (err) {
+        if (!cancelled) {
+          setSaveStatus("error");
+          setSaveErrorMessage(
+            err instanceof Error ? err.message : "프로필을 저장하지 못했어요. 다시 시도해주세요."
+          );
+        }
+      }
     }
+
+    persist();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step]);
+  }, [step, saveAttempt]);
 
   function handleAnswer(questionId: string, score: number) {
     setRiskAnswers((prev) => ({ ...prev, [questionId]: score }));
@@ -113,6 +137,9 @@ export default function OnboardingPage() {
               initialAmount={initialAmount}
               hasMonthlyContribution={hasMonthlyContribution}
               monthlyAmount={monthlyAmount}
+              saveStatus={saveStatus}
+              saveErrorMessage={saveErrorMessage}
+              onRetry={() => setSaveAttempt((n) => n + 1)}
             />
           )}
 

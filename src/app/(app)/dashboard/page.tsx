@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useOnboardingProfile } from "@/lib/onboarding";
+import { useOnboardingProfile } from "@/hooks/use-onboarding-profile";
 import { CLASS_COLORS, CLASS_LABELS } from "@/lib/recommendation";
 import { usePortfolioSnapshot } from "@/hooks/use-portfolio-snapshot";
 import { getRebalancingStatus, STATUS_STYLES } from "@/lib/rebalancing";
+import { HoldingsByClass } from "@/components/dashboard/holdings-by-class";
 
 export default function DashboardPage() {
   const profile = useOnboardingProfile();
@@ -142,53 +143,10 @@ export default function DashboardPage() {
 
       <div className="rounded-2xl border border-neutral-200 bg-white/80 p-8 shadow-sm backdrop-blur">
         <h2 className="text-base font-semibold text-neutral-900">보유 종목</h2>
-        <div className="mt-5 overflow-x-auto">
-          <table className="w-full min-w-[560px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-neutral-200 text-xs text-neutral-400">
-                <th className="py-2 font-medium">종목명</th>
-                <th className="py-2 font-medium">자산군</th>
-                <th className="py-2 text-right font-medium">수량</th>
-                <th className="py-2 text-right font-medium">현재가</th>
-                <th className="py-2 text-right font-medium">일간등락</th>
-                <th className="py-2 text-right font-medium">평가금액</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.assetClass} className="border-b border-neutral-100">
-                  <td className="py-2.5">
-                    <p className="font-medium text-neutral-900">{r.etf.name}</p>
-                    <p className="text-xs text-neutral-400">{r.etf.ticker}</p>
-                  </td>
-                  <td className="py-2.5 text-neutral-500">{CLASS_LABELS[r.assetClass]}</td>
-                  <td className="py-2.5 text-right text-neutral-600">
-                    {r.holding.quantity.toFixed(3)}
-                  </td>
-                  <td className="py-2.5 text-right text-neutral-600">
-                    {r.price ? `${Math.round(r.price.priceKRW).toLocaleString("ko-KR")}원` : "—"}
-                  </td>
-                  <td
-                    className={`py-2.5 text-right font-medium ${
-                      r.price && r.price.changePct >= 0 ? "text-rose-500" : "text-sky-600"
-                    }`}
-                  >
-                    {r.price
-                      ? `${r.price.changePct >= 0 ? "+" : ""}${r.price.changePct}%`
-                      : isLoading
-                        ? "불러오는 중..."
-                        : "—"}
-                  </td>
-                  <td className="py-2.5 text-right font-semibold text-neutral-900">
-                    {r.currentValue
-                      ? `${Math.round(r.currentValue).toLocaleString("ko-KR")}원`
-                      : "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <p className="mt-1 text-sm text-neutral-500">
+          자산군을 눌러서 그 안에 담긴 개별 종목을 확인할 수 있어요.
+        </p>
+        <HoldingsByClass rows={rows} isLoading={isLoading} />
       </div>
 
       <div className="flex flex-wrap gap-3">

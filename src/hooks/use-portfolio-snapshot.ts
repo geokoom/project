@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { usePortfolio, type ConfirmedPortfolio, type Holding } from "@/lib/portfolio";
+import { usePortfolio } from "@/hooks/use-portfolio";
+import type { ConfirmedPortfolio, Holding } from "@/lib/portfolio";
 import { fetchPrices, type PricePoint } from "@/lib/market-api";
-import { ASSET_CLASSES, ETF_BY_CLASS, type AssetClass, type EtfInfo } from "@/lib/recommendation";
+import { ASSET_CLASSES, ETF_INFO_BY_TICKER, type AssetClass, type EtfInfo } from "@/lib/recommendation";
 
 export type PortfolioRow = {
   assetClass: AssetClass;
@@ -36,12 +37,17 @@ export type PortfolioSnapshot = {
 const MARKET_DATA_ERROR =
   "시장 데이터를 불러오지 못했어요. 백엔드 서버(FastAPI, localhost:8000)가 실행 중인지 확인해주세요.";
 
+function allHoldings(portfolio: ConfirmedPortfolio): { assetClass: AssetClass; holding: Holding }[] {
+  return ASSET_CLASSES.flatMap((assetClass) =>
+    portfolio.holdings[assetClass].map((holding) => ({ assetClass, holding }))
+  );
+}
+
 export function usePortfolioSnapshot(): PortfolioSnapshot {
-  const portfolio = usePortfolio();
+  const { portfolio, refetch: refetchPortfolio } = usePortfolio();
   const [prices, setPrices] = useState<PricePoint[] | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
-  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     if (!portfolio) return;
@@ -51,7 +57,7 @@ export function usePortfolioSnapshot(): PortfolioSnapshot {
       setIsLoading(true);
       setError("");
       try {
-        const tickers = ASSET_CLASSES.map((assetClass) => portfolio!.holdings[assetClass].ticker);
+        const tickers = allHoldings(portfolio!).map(({ holding }) => holding.ticker);
         const result = await fetchPrices(tickers);
         if (!cancelled) setPrices(result);
       } catch (err) {
@@ -67,9 +73,9 @@ export function usePortfolioSnapshot(): PortfolioSnapshot {
     return () => {
       cancelled = true;
     };
-  }, [portfolio, refreshKey]);
+  }, [portfolio]);
 
-  const refresh = () => setRefreshKey((k) => k + 1);
+  const refresh = () => refetchPortfolio();
 
   if (!portfolio) {
     return {
@@ -87,15 +93,14 @@ export function usePortfolioSnapshot(): PortfolioSnapshot {
   }
 
   const priceByTicker = new Map((prices ?? []).map((p) => [p.ticker, p]));
-  const rows: PortfolioRow[] = ASSET_CLASSES.map((assetClass) => {
-    const holding = portfolio.holdings[assetClass];
-    const etf = ETF_BY_CLASS[assetClass];
+  const rows: PortfolioRow[] = allHoldings(portfolio).map(({ assetClass, holding }) => {
+    const etf = ETF_INFO_BY_TICKER[holding.ticker];
     const price = priceByTicker.get(holding.ticker) ?? null;
     const currentValue = price ? holding.quantity * price.priceKRW : null;
     return { assetClass, holding, etf, price, currentValue };
   });
 
-  const allPricesLoaded = Boolean(prices) && rows.every((r) => r.currentValue !== null);
+  const allPricesLoaded = Boolean(prices) && rows.length > 0 && rows.every((r) => r.currentValue !== null);
   const totalCurrentValue = allPricesLoaded
     ? rows.reduce((sum, r) => sum + (r.currentValue ?? 0), 0)
     : null;
@@ -104,16 +109,16 @@ export function usePortfolioSnapshot(): PortfolioSnapshot {
       ? ((totalCurrentValue - portfolio.initialAmount) / portfolio.initialAmount) * 100
       : null;
 
+  // 이탈율은 종목이 아니라 자산군 기준(위험 선호도로 설계한 목표 배분)이므로,
+  // 자산군 내 여러 종목의 현재가치를 합산해서 자산군 단위로 비교한다.
   const deviations: Deviation[] = allPricesLoaded
-    ? rows.map((r) => {
-        const currentWeight = ((r.currentValue ?? 0) / (totalCurrentValue ?? 1)) * 100;
-        const targetWeight = portfolio.weights[r.assetClass];
-        return {
-          assetClass: r.assetClass,
-          currentWeight,
-          targetWeight,
-          gap: currentWeight - targetWeight,
-        };
+    ? ASSET_CLASSES.map((assetClass) => {
+        const classValue = rows
+          .filter((r) => r.assetClass === assetClass)
+          .reduce((sum, r) => sum + (r.currentValue ?? 0), 0);
+        const currentWeight = (classValue / (totalCurrentValue ?? 1)) * 100;
+        const targetWeight = portfolio.weights[assetClass];
+        return { assetClass, currentWeight, targetWeight, gap: currentWeight - targetWeight };
       })
     : [];
   const maxAbsDeviation = deviations.length

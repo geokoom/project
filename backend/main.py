@@ -1,10 +1,9 @@
-import time
-from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from sqlalchemy import text
 
 import numpy as np
 
@@ -12,6 +11,11 @@ import data_pipeline as dp
 import optimizer as opt
 import backtest as bt
 import monte_carlo as mc
+import portfolio_health as ph
+import report as rpt
+import alerts
+from db import engine
+from prices import PricePoint, fetch_krx_price, fetch_us_price
 
 app = FastAPI(title="QUANTFOLIO Market Data API")
 
@@ -21,106 +25,11 @@ OptimizationMethod = Literal["meanVariance", "minVariance", "riskParity"]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3001", "http://127.0.0.1:3001"],
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
-CACHE_TTL_SECONDS = 60
-_cache: dict[str, tuple[float, "PricePoint"]] = {}
-
-
-class PricePoint(BaseModel):
-    ticker: str
-    market: Literal["KRX", "US"]
-    name: str | None = None
-    price: float
-    priceKRW: float
-    prevClose: float
-    changePct: float
-    currency: Literal["KRW", "USD"]
-    asOf: str
-
-
-def get_usd_krw_rate() -> float:
-    cached = _cache.get("_fx_usdkrw")
-    if cached and time.time() - cached[0] < CACHE_TTL_SECONDS:
-        return cached[1]  # type: ignore[return-value]
-
-    import yfinance as yf
-
-    hist = yf.Ticker("KRW=X").history(period="5d")
-    if hist is None or hist.empty:
-        raise HTTPException(status_code=502, detail="Failed to fetch USD/KRW rate")
-    rate = float(hist["Close"].iloc[-1])
-    _cache["_fx_usdkrw"] = (time.time(), rate)  # type: ignore[assignment]
-    return rate
-
-
-def fetch_krx_price(ticker: str) -> PricePoint:
-    cached = _cache.get(ticker)
-    if cached and time.time() - cached[0] < CACHE_TTL_SECONDS:
-        return cached[1]
-
-    from pykrx import stock
-
-    today = datetime.now()
-    start = (today - timedelta(days=14)).strftime("%Y%m%d")
-    end = today.strftime("%Y%m%d")
-    # get_etf_ohlcv_by_date needs a KRX-authenticated ticker lookup that
-    # isn't available anonymously; the general market OHLCV endpoint works
-    # for ETF tickers too and doesn't require login.
-    df = stock.get_market_ohlcv_by_date(start, end, ticker)
-    if df is None or df.empty or len(df) < 2:
-        raise HTTPException(status_code=502, detail=f"No KRX data for {ticker}")
-
-    last = df.iloc[-1]
-    prev = df.iloc[-2]
-    price = float(last["종가"])
-    prev_close = float(prev["종가"])
-    as_of = df.index[-1].strftime("%Y-%m-%d")
-
-    point = PricePoint(
-        ticker=ticker,
-        market="KRX",
-        price=price,
-        priceKRW=price,
-        prevClose=prev_close,
-        changePct=round((price - prev_close) / prev_close * 100, 2),
-        currency="KRW",
-        asOf=as_of,
-    )
-    _cache[ticker] = (time.time(), point)
-    return point
-
-
-def fetch_us_price(ticker: str) -> PricePoint:
-    cached = _cache.get(ticker)
-    if cached and time.time() - cached[0] < CACHE_TTL_SECONDS:
-        return cached[1]
-
-    import yfinance as yf
-
-    hist = yf.Ticker(ticker).history(period="5d")
-    if hist is None or hist.empty or len(hist) < 2:
-        raise HTTPException(status_code=502, detail=f"No US data for {ticker}")
-
-    price = float(hist["Close"].iloc[-1])
-    prev_close = float(hist["Close"].iloc[-2])
-    as_of = hist.index[-1].strftime("%Y-%m-%d")
-    fx_rate = get_usd_krw_rate()
-
-    point = PricePoint(
-        ticker=ticker,
-        market="US",
-        price=price,
-        priceKRW=round(price * fx_rate, 2),
-        prevClose=prev_close,
-        changePct=round((price - prev_close) / prev_close * 100, 2),
-        currency="USD",
-        asOf=as_of,
-    )
-    _cache[ticker] = (time.time(), point)
-    return point
+alerts.start_scheduler()
 
 
 @app.get("/api/prices", response_model=list[PricePoint])
@@ -149,6 +58,18 @@ def _parse_tickers(tickers: str) -> list[str]:
     return parsed
 
 
+def _parse_class_tickers(
+    domesticEquity: str, intlEquity: str, domesticBond: str, intlBond: str, alternative: str
+) -> dict[str, list[str]]:
+    return {
+        "domesticEquity": _parse_tickers(domesticEquity),
+        "intlEquity": _parse_tickers(intlEquity),
+        "domesticBond": _parse_tickers(domesticBond),
+        "intlBond": _parse_tickers(intlBond),
+        "alternative": _parse_tickers(alternative),
+    }
+
+
 class OptimizeResult(BaseModel):
     weights: dict[str, float]
     expectedReturn: float
@@ -161,21 +82,25 @@ class OptimizeResult(BaseModel):
 
 @app.get("/api/optimize", response_model=OptimizeResult)
 def optimize(
-    tickers: str = Query(..., description="Comma-separated tickers"),
+    domesticEquity: str = Query(..., description="국내주식 후보 종목(콤마구분)"),
+    intlEquity: str = Query(..., description="해외주식 후보 종목(콤마구분)"),
+    domesticBond: str = Query(..., description="국내채권 후보 종목(콤마구분)"),
+    intlBond: str = Query(..., description="해외채권 후보 종목(콤마구분)"),
+    alternative: str = Query(..., description="대체자산 후보 종목(콤마구분)"),
     method: OptimizationMethod = Query("meanVariance"),
     riskAversion: float = Query(5.5, description="위험회피계수 λ (meanVariance에서만 사용)"),
     years: int = Query(3, ge=1, le=10, description="lookback window (년)"),
 ):
-    ticker_list = _parse_tickers(tickers)
+    class_tickers = _parse_class_tickers(domesticEquity, intlEquity, domesticBond, intlBond, alternative)
     try:
-        returns = dp.get_returns_matrix(ticker_list, years=years)
+        returns = opt.build_class_returns(class_tickers, years=years)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"히스토리컬 데이터를 불러오지 못했습니다: {exc}") from exc
 
     if returns.shape[0] < 60:
         raise HTTPException(status_code=502, detail="최적화에 필요한 공통 거래일 데이터가 부족합니다.")
 
-    mu, cov, resolved_tickers = opt.estimate_moments(returns)
+    mu, cov, resolved_classes = opt.estimate_moments(returns)
 
     if method == "meanVariance":
         w = opt.mean_variance_weights(mu, cov, risk_aversion=riskAversion)
@@ -188,7 +113,7 @@ def optimize(
     sharpe = (expected_return - RISK_FREE_RATE) / expected_vol if expected_vol > 0 else 0.0
 
     return OptimizeResult(
-        weights={t: round(float(wi) * 100, 2) for t, wi in zip(resolved_tickers, w)},
+        weights={c: round(float(wi) * 100, 2) for c, wi in zip(resolved_classes, w)},
         expectedReturn=round(expected_return * 100, 2),
         expectedVolatility=round(expected_vol * 100, 2),
         sharpeRatio=round(sharpe, 2),
@@ -211,13 +136,17 @@ class FrontierResult(BaseModel):
 
 @app.get("/api/efficient-frontier", response_model=FrontierResult)
 def efficient_frontier(
-    tickers: str = Query(..., description="Comma-separated tickers"),
+    domesticEquity: str = Query(...),
+    intlEquity: str = Query(...),
+    domesticBond: str = Query(...),
+    intlBond: str = Query(...),
+    alternative: str = Query(...),
     years: int = Query(3, ge=1, le=10),
     points: int = Query(20, ge=5, le=50),
 ):
-    ticker_list = _parse_tickers(tickers)
+    class_tickers = _parse_class_tickers(domesticEquity, intlEquity, domesticBond, intlBond, alternative)
     try:
-        returns = dp.get_returns_matrix(ticker_list, years=years)
+        returns = opt.build_class_returns(class_tickers, years=years)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"히스토리컬 데이터를 불러오지 못했습니다: {exc}") from exc
 
@@ -474,6 +403,211 @@ def monte_carlo(
     )
 
 
+class PortfolioHealthAsset(BaseModel):
+    ticker: str
+    weight: float
+    annualizedVol: float
+    recentVol: float
+    volRatio: float
+    isElevated: bool
+
+
+class PortfolioHealthResult(BaseModel):
+    tickers: list[str]
+    correlationMatrix: list[list[float]]
+    assets: list[PortfolioHealthAsset]
+    healthScore: float
+    suggestedWeights: dict[str, float] | None
+    lookbackYears: int
+    recentWindowDays: int
+    asOf: str
+
+
+@app.get("/api/portfolio-health", response_model=PortfolioHealthResult)
+def portfolio_health(
+    tickers: str = Query(...),
+    weights: str = Query(..., description="tickers와 같은 순서의 콤마구분 현재 비중"),
+    years: int = Query(3, ge=1, le=10),
+    recentWindowDays: int = Query(20, ge=5, le=60),
+):
+    ticker_list = _parse_tickers(tickers)
+    weight_map = _parse_weight_map(ticker_list, weights)
+
+    try:
+        result = ph.compute_health(ticker_list, years=years, recent_window_days=recentWindowDays)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"건강도를 계산하지 못했습니다: {exc}") from exc
+
+    resolved = result["tickers"]
+    w = np.array([weight_map[t] for t in resolved])
+    corr = np.array(result["correlationMatrix"])
+
+    score = ph.health_score(corr, w)
+    suggested = ph.suggest_low_correlation_shift(corr, w, result["isElevated"])
+
+    assets = [
+        PortfolioHealthAsset(
+            ticker=t,
+            weight=round(float(w[i]) * 100, 2),
+            annualizedVol=round(float(result["annualizedVol"][i]) * 100, 2),
+            recentVol=round(float(result["recentVol"][i]) * 100, 2),
+            volRatio=round(float(result["volRatio"][i]), 2),
+            isElevated=bool(result["isElevated"][i]),
+        )
+        for i, t in enumerate(resolved)
+    ]
+
+    return PortfolioHealthResult(
+        tickers=resolved,
+        correlationMatrix=[[round(float(v), 4) for v in row] for row in result["correlationMatrix"]],
+        assets=assets,
+        healthScore=round(score, 1),
+        suggestedWeights=(
+            {t: round(float(sw) * 100, 2) for t, sw in zip(resolved, suggested)}
+            if suggested is not None
+            else None
+        ),
+        lookbackYears=years,
+        recentWindowDays=recentWindowDays,
+        asOf=result["asOf"],
+    )
+
+
+class RiskContributionAsset(BaseModel):
+    ticker: str
+    weight: float
+    riskContributionPct: float
+    volContributionPct: float
+
+
+class RiskContributionResult(BaseModel):
+    assets: list[RiskContributionAsset]
+    portfolioVolatility: float
+    lookbackYears: int
+    asOf: str
+
+
+@app.get("/api/report/risk-contribution", response_model=RiskContributionResult)
+def risk_contribution(
+    tickers: str = Query(...),
+    weights: str = Query(..., description="tickers와 같은 순서의 콤마구분 현재 비중"),
+    years: int = Query(3, ge=1, le=10),
+):
+    ticker_list = _parse_tickers(tickers)
+    weight_map = _parse_weight_map(ticker_list, weights)
+
+    try:
+        result = rpt.compute_risk_contribution(ticker_list, weight_map, years=years)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"리스크 기여도를 계산하지 못했습니다: {exc}") from exc
+
+    vol = result["portfolioVolatility"]
+    assets = [
+        RiskContributionAsset(
+            ticker=t,
+            weight=round(result["weights"][i] * 100, 2),
+            riskContributionPct=round(result["riskContributionPct"][i] * 100, 2),
+            volContributionPct=round(result["volContribution"][i] * 100, 2),
+        )
+        for i, t in enumerate(result["tickers"])
+    ]
+
+    return RiskContributionResult(
+        assets=assets,
+        portfolioVolatility=round(vol * 100, 2),
+        lookbackYears=years,
+        asOf=result["asOf"],
+    )
+
+
+class ReturnContributionAsset(BaseModel):
+    ticker: str
+    assetReturn: float
+    contribution: float
+
+
+ReturnContributionPeriodKey = Literal["1m", "3m", "6m", "1y"]
+
+
+class ReturnContributionPeriod(BaseModel):
+    period: ReturnContributionPeriodKey
+    startDate: str
+    portfolioReturn: float
+    assets: list[ReturnContributionAsset]
+
+
+class ReturnContributionResult(BaseModel):
+    periods: list[ReturnContributionPeriod]
+    asOf: str
+
+
+@app.get("/api/report/return-contribution", response_model=ReturnContributionResult)
+def return_contribution(
+    tickers: str = Query(...),
+    weights: str = Query(..., description="tickers와 같은 순서의 콤마구분 현재 비중"),
+    years: int = Query(2, ge=1, le=5),
+):
+    ticker_list = _parse_tickers(tickers)
+    weight_map = _parse_weight_map(ticker_list, weights)
+
+    try:
+        result = rpt.compute_return_contribution(ticker_list, weight_map, years=years)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"수익 기여도를 계산하지 못했습니다: {exc}") from exc
+
+    periods = [
+        ReturnContributionPeriod(
+            period=key,  # type: ignore[arg-type]
+            startDate=period["startDate"],
+            portfolioReturn=round(period["portfolioReturn"] * 100, 2),
+            assets=[
+                ReturnContributionAsset(
+                    ticker=t,
+                    assetReturn=round(period["assetReturn"][i] * 100, 2),
+                    contribution=round(period["contribution"][i] * 100, 2),
+                )
+                for i, t in enumerate(period["tickers"])
+            ],
+        )
+        for key, period in result["periods"].items()
+    ]
+
+    return ReturnContributionResult(periods=periods, asOf=result["asOf"])
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/health/db")
+def health_db():
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"DB 연결 실패: {exc}") from exc
+    return {"status": "ok"}
+
+
+class AlertCheckSummary(BaseModel):
+    usersChecked: int
+    alertsTriggered: int
+    results: list[dict]
+
+
+@app.post("/api/alerts/run", response_model=AlertCheckSummary)
+def run_alerts():
+    """리밸런싱 이탈 체크 + 알림 발송을 즉시 1회 실행한다.
+
+    스케줄러(alerts.start_scheduler)가 주기적으로 호출하는 것과 같은
+    함수라서, 매일/매주 기다리지 않고도 수동으로 동작을 검증할 수 있다.
+    """
+    result = alerts.run_alert_check()
+    return AlertCheckSummary(**result)

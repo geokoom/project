@@ -13,7 +13,9 @@ PRD 원안은 이 배치 계층을 PostgreSQL(Supabase)에 적재하는 것을 �
 
 from __future__ import annotations
 
+import os
 import time
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -34,6 +36,15 @@ def _is_cache_fresh(path: Path) -> bool:
         return False
     age = time.time() - path.stat().st_mtime
     return age < CACHE_MAX_AGE_SECONDS
+
+
+def _write_parquet_atomic(df: pd.DataFrame, path: Path) -> None:
+    """동시 요청이 같은 캐시 파일을 동시에 새로고침해도 깨지지 않도록,
+    임시 파일에 다 쓴 뒤 원자적으로 rename한다(중간에 겹쳐 쓰여 파일이
+    손상되는 것을 막는다)."""
+    tmp_path = path.with_name(f"{path.stem}.{uuid.uuid4().hex}.tmp")
+    df.to_parquet(tmp_path, index=False)
+    os.replace(tmp_path, path)
 
 
 def _fetch_krx_history(ticker: str, start: str, end: str) -> pd.Series:
@@ -94,7 +105,7 @@ def get_historical_prices(ticker: str, years: int = 5) -> pd.Series:
         close_krw = local_prices * fx
 
     out = pd.DataFrame({"date": local_prices.index, "close_local": local_prices.values, "close_krw": close_krw.values})
-    out.to_parquet(path, index=False)
+    _write_parquet_atomic(out, path)
 
     series = out.set_index("date")["close_krw"]
     return series[series.index >= _lookback_start(years)]

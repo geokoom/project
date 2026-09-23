@@ -239,7 +239,12 @@ export default function RecommendPage() {
                   <th className="pb-1.5 text-left font-medium">방식</th>
                   <th className="pb-1.5 text-right font-medium">기대수익률</th>
                   <th className="pb-1.5 text-right font-medium">기대변동성</th>
-                  <th className="pb-1.5 text-right font-medium">샤프지수</th>
+                  <th
+                    className="pb-1.5 text-right font-medium"
+                    title="위험(변동성) 1단위당 무위험 이자를 뺀 초과수익 — 높을수록 효율적이에요."
+                  >
+                    샤프지수
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -351,6 +356,10 @@ export default function RecommendPage() {
             <div className="rounded-2xl border border-neutral-200 bg-white/80 p-5 shadow-sm backdrop-blur">
               <p className="text-xs text-neutral-500">샤프지수</p>
               <p className="mt-1 text-2xl font-bold text-neutral-900">{sharpeRatio}</p>
+              <p className="mt-1 text-xs text-neutral-400">
+                감수한 위험(변동성) 1단위당 무위험 이자(연 3% 가정)를 뺀 초과수익이 얼마인지예요.
+                같은 위험이라면 이 값이 높을수록 더 효율적인 배분이라는 뜻이에요.
+              </p>
             </div>
           </div>
 

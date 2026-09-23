@@ -1,3 +1,4 @@
+import os
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
@@ -22,9 +23,15 @@ app = FastAPI(title="QUANTFOLIO Market Data API")
 RISK_FREE_RATE = 0.03
 OptimizationMethod = Literal["meanVariance", "minVariance", "riskParity"]
 
+# 로컬 개발용 origin은 항상 허용하고, 배포된 프론트엔드 도메인은
+# ALLOWED_ORIGINS(콤마 구분) 환경변수로 추가한다 — 나중에 커스텀 도메인이
+# 생기는 등 도메인이 바뀌어도 코드 수정 없이 Railway 환경변수만 고치면 된다.
+_default_origins = ["http://localhost:3001", "http://127.0.0.1:3001"]
+_extra_origins = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3001", "http://127.0.0.1:3001"],
+    allow_origins=_default_origins + _extra_origins,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )

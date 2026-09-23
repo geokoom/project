@@ -44,18 +44,9 @@ export function NotificationDefaultsCard() {
           />
           이메일
         </label>
-        <label className="flex items-center gap-1.5 text-sm text-neutral-600">
-          <input
-            type="checkbox"
-            checked={settings.alertPush}
-            onChange={(e) => updateSettings({ alertPush: e.target.checked })}
-            className="h-4 w-4 rounded border-neutral-300 text-neutral-900 focus:ring-neutral-900"
-          />
-          푸시
-        </label>
       </div>
       <p className="mt-3 text-xs text-neutral-400">
-        실제 발송에는 서버 이메일/푸시 연동이 필요해요 — 연동 전까지는 설정만 저장돼요.
+        Resend를 통해 이메일로 발송돼요. 웹 푸시는 지원하지 않아요.
       </p>
     </div>
   );

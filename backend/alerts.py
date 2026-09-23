@@ -1,8 +1,14 @@
-"""리밸런싱 이탈 감지 + 이메일/푸시 알림 발송.
+"""리밸런싱 이탈 감지 + 이메일 알림 발송.
 
 매일 한 번(스케줄러) 또는 수동으로(main.py의 POST /api/alerts/run) 전체
 유저를 돌면서, 각자 rebalancing_settings에 저장한 임계값 기준으로
 포트폴리오가 이탈했는지 계산하고 이탈했으면 알림을 보낸다.
+
+지인들끼리만 쓰는 소규모 서비스라 채널은 이메일(Resend) 하나만 쓴다 —
+웹 푸시는 만들지 않기로 했다 (VAPID 키 발급, 서비스워커, 구독 등록 UI까지
+필요해서 이 정도 사용자 규모엔 배보다 배꼽이 큼). rebalancing_settings의
+alert_push 컬럼과 push_subscriptions 테이블은 스키마에는 남아있지만
+UI에 토글이 없어서 항상 false다 — 나중에 필요해지면 그때 채널을 추가한다.
 
 이탈 판정 로직(isBreached/scope)은 src/lib/rebalancing.ts와 반드시
 같은 규칙을 따라야 한다 — 대시보드에서 "이탈"로 표시되는 자산군과
@@ -19,14 +25,13 @@
 from __future__ import annotations
 
 import os
-import smtplib
 from datetime import datetime, timedelta, timezone
-from email.mime.text import MIMEText
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+import resend
 from apscheduler.schedulers.background import BackgroundScheduler
-from sqlalchemy import or_, select
+from sqlalchemy import select
 
 import db
 from prices import fetch_price
@@ -130,7 +135,7 @@ def compute_deviations(
 
 
 # ---------------------------------------------------------------------------
-# 발송 (SMTP / Web Push) — 자격증명이 없으면 보내지 않고 이유를 남긴다
+# 발송 (Resend) — 자격증명이 없으면 보내지 않고 이유를 남긴다
 # ---------------------------------------------------------------------------
 
 
@@ -152,68 +157,27 @@ def _format_body(status: AlertStatus, max_abs_deviation_pct: float, deviations: 
 def send_email(
     to_email: str, status: AlertStatus, max_abs_deviation_pct: float, deviations: dict[str, float]
 ) -> tuple[bool, str | None]:
-    host = os.environ.get("SMTP_HOST")
-    port = os.environ.get("SMTP_PORT")
-    user = os.environ.get("SMTP_USER")
-    password = os.environ.get("SMTP_PASSWORD")
-    from_email = os.environ.get("ALERT_FROM_EMAIL", user or "")
+    api_key = os.environ.get("RESEND_API_KEY")
+    from_email = os.environ.get("ALERT_FROM_EMAIL")
 
-    if not (host and port and user and password):
-        return False, "SMTP 환경변수(SMTP_HOST/PORT/USER/PASSWORD)가 설정되지 않아 이메일을 보내지 않았습니다."
+    if not (api_key and from_email):
+        return False, "RESEND_API_KEY/ALERT_FROM_EMAIL이 설정되지 않아 이메일을 보내지 않았습니다."
 
+    resend.api_key = api_key
     body = _format_body(status, max_abs_deviation_pct, deviations)
-    message = MIMEText(body, _charset="utf-8")
-    message["Subject"] = "[QUANTFOLIO] 포트폴리오 리밸런싱 알림"
-    message["From"] = from_email
-    message["To"] = to_email
 
     try:
-        with smtplib.SMTP(host, int(port), timeout=10) as smtp:
-            smtp.starttls()
-            smtp.login(user, password)
-            smtp.sendmail(from_email, [to_email], message.as_string())
+        resend.Emails.send(
+            {
+                "from": from_email,
+                "to": [to_email],
+                "subject": "[QUANTFOLIO] 포트폴리오 리밸런싱 알림",
+                "text": body,
+            }
+        )
         return True, None
     except Exception as exc:  # noqa: BLE001 - 발송 실패 사유를 그대로 로그에 남긴다
         return False, str(exc)
-
-
-def send_push(
-    conn, user_id: int, status: AlertStatus, max_abs_deviation_pct: float
-) -> tuple[bool, str | None]:
-    private_key = os.environ.get("VAPID_PRIVATE_KEY")
-    claims_email = os.environ.get("VAPID_CLAIMS_EMAIL")
-    if not (private_key and claims_email):
-        return False, "VAPID_PRIVATE_KEY/VAPID_CLAIMS_EMAIL이 설정되지 않아 푸시를 보내지 않았습니다."
-
-    subscriptions = conn.execute(
-        select(db.push_subscriptions).where(db.push_subscriptions.c.user_id == user_id)
-    ).mappings().all()
-    if not subscriptions:
-        return False, "등록된 푸시 구독이 없습니다."
-
-    from pywebpush import WebPushException, webpush
-
-    label = "리밸런싱 필요" if status == "action" else "주의"
-    payload = f'{{"title":"QUANTFOLIO","body":"포트폴리오 이탈 {label} (최대 {max_abs_deviation_pct:.1f}%p)"}}'
-
-    sent_any = False
-    errors: list[str] = []
-    for sub in subscriptions:
-        try:
-            webpush(
-                subscription_info={
-                    "endpoint": sub["endpoint"],
-                    "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]},
-                },
-                data=payload,
-                vapid_private_key=private_key,
-                vapid_claims={"sub": f"mailto:{claims_email}"},
-            )
-            sent_any = True
-        except WebPushException as exc:
-            errors.append(str(exc))
-
-    return sent_any, ("; ".join(errors) if errors else None)
 
 
 # ---------------------------------------------------------------------------
@@ -254,12 +218,7 @@ def run_alert_check() -> dict:
                     db.users, db.users.c.id == db.rebalancing_settings.c.user_id
                 ).join(db.portfolios, db.portfolios.c.user_id == db.rebalancing_settings.c.user_id)
             )
-            .where(
-                or_(
-                    db.rebalancing_settings.c.alert_email.is_(True),
-                    db.rebalancing_settings.c.alert_push.is_(True),
-                )
-            )
+            .where(db.rebalancing_settings.c.alert_email.is_(True))
         ).mappings().all()
 
     results: list[dict] = []
@@ -286,15 +245,7 @@ def run_alert_check() -> dict:
                 continue
 
             status = alert_status(max_abs_deviation, row["threshold"])
-            email_sent, email_error = (False, None)
-            push_sent, push_error = (False, None)
-
-            if row["alert_email"]:
-                email_sent, email_error = send_email(row["email"], status, max_abs_deviation, deviations)
-            if row["alert_push"]:
-                push_sent, push_error = send_push(conn, user_id, status, max_abs_deviation)
-
-            error_parts = [e for e in (email_error, push_error) if e]
+            email_sent, email_error = send_email(row["email"], status, max_abs_deviation, deviations)
 
             conn.execute(
                 db.rebalancing_alerts.insert().values(
@@ -303,8 +254,7 @@ def run_alert_check() -> dict:
                     max_abs_deviation_pct=max_abs_deviation,
                     deviations=deviations,
                     email_sent=email_sent,
-                    push_sent=push_sent,
-                    error_message="; ".join(error_parts) if error_parts else None,
+                    error_message=email_error,
                 )
             )
 
@@ -315,7 +265,6 @@ def run_alert_check() -> dict:
                 "breached": True,
                 "status": status,
                 "emailSent": email_sent,
-                "pushSent": push_sent,
             }
         )
 

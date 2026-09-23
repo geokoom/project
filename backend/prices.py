@@ -38,9 +38,13 @@ def get_usd_krw_rate() -> float:
     import yfinance as yf
 
     hist = yf.Ticker("KRW=X").history(period="5d")
-    if hist is None or hist.empty:
+    # yfinance's most recent row is often today's still-in-progress session and
+    # comes back with a NaN Close until the market data settles — drop it so we
+    # fall back to the last fully-closed day instead of silently returning NaN.
+    closes = hist["Close"].dropna() if hist is not None else None
+    if closes is None or closes.empty:
         raise HTTPException(status_code=502, detail="Failed to fetch USD/KRW rate")
-    rate = float(hist["Close"].iloc[-1])
+    rate = float(closes.iloc[-1])
     _cache["_fx_usdkrw"] = (time.time(), rate)  # type: ignore[assignment]
     return rate
 
@@ -90,12 +94,14 @@ def fetch_us_price(ticker: str) -> PricePoint:
     import yfinance as yf
 
     hist = yf.Ticker(ticker).history(period="5d")
-    if hist is None or hist.empty or len(hist) < 2:
+    # 같은 이유로(오늘 세션의 NaN Close) 마지막으로 실제 종가가 찍힌 날만 쓴다.
+    closes = hist["Close"].dropna() if hist is not None else None
+    if closes is None or len(closes) < 2:
         raise HTTPException(status_code=502, detail=f"No US data for {ticker}")
 
-    price = float(hist["Close"].iloc[-1])
-    prev_close = float(hist["Close"].iloc[-2])
-    as_of = hist.index[-1].strftime("%Y-%m-%d")
+    price = float(closes.iloc[-1])
+    prev_close = float(closes.iloc[-2])
+    as_of = closes.index[-1].strftime("%Y-%m-%d")
     fx_rate = get_usd_krw_rate()
 
     point = PricePoint(

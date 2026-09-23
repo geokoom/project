@@ -8,10 +8,10 @@ import { useOnboardingProfile } from "@/hooks/use-onboarding-profile";
 import {
   ASSET_CLASSES,
   ETF_CANDIDATES_BY_CLASS,
+  METHOD_DESCRIPTIONS,
   METHOD_LABELS,
   getAchievability,
   type AchievabilityLevel,
-  type AllocationWeights,
   type AssetClass,
   type OptimizationMethod,
 } from "@/lib/recommendation";
@@ -20,6 +20,7 @@ import {
   fetchOptimize,
   fetchPrices,
   type FrontierPoint,
+  type OptimizeResult,
 } from "@/lib/market-api";
 import type { Holding } from "@/lib/portfolio";
 import { savePortfolio } from "@/app/actions/portfolio";
@@ -53,14 +54,17 @@ export default function RecommendPage() {
   const [isConfirming, setIsConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState("");
 
-  const [weights, setWeights] = useState<AllocationWeights | null>(null);
-  const [expectedReturn, setExpectedReturn] = useState<number | null>(null);
-  const [expectedVolatility, setExpectedVolatility] = useState<number | null>(null);
-  const [sharpeRatio, setSharpeRatio] = useState<number | null>(null);
-  const [asOf, setAsOf] = useState("");
+  const [results, setResults] = useState<Record<OptimizationMethod, OptimizeResult> | null>(null);
   const [frontierPoints, setFrontierPoints] = useState<FrontierPoint[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
+
+  const selected = results?.[method] ?? null;
+  const weights = selected?.weights ?? null;
+  const expectedReturn = selected?.expectedReturn ?? null;
+  const expectedVolatility = selected?.expectedVolatility ?? null;
+  const sharpeRatio = selected?.sharpeRatio ?? null;
+  const asOf = selected?.asOf ?? "";
 
   const grade = useMemo(() => (profile ? getRiskGrade(profile.riskScore) : null), [profile]);
   const riskAversion = useMemo(
@@ -83,21 +87,15 @@ export default function RecommendPage() {
       setIsLoading(true);
       setLoadError("");
       try {
-        const [optimizeResult, frontierResult] = await Promise.all([
-          fetchOptimize({
-            classTickers: classTickers(),
-            method,
-            riskAversion: riskAversion!,
-            years: lookbackYears,
-          }),
-          fetchEfficientFrontier({ classTickers: classTickers(), years: lookbackYears }),
+        const tickers = classTickers();
+        const [meanVariance, minVariance, riskParity, frontierResult] = await Promise.all([
+          fetchOptimize({ classTickers: tickers, method: "meanVariance", riskAversion: riskAversion!, years: lookbackYears }),
+          fetchOptimize({ classTickers: tickers, method: "minVariance", riskAversion: riskAversion!, years: lookbackYears }),
+          fetchOptimize({ classTickers: tickers, method: "riskParity", riskAversion: riskAversion!, years: lookbackYears }),
+          fetchEfficientFrontier({ classTickers: tickers, years: lookbackYears }),
         ]);
         if (cancelled) return;
-        setWeights(optimizeResult.weights);
-        setExpectedReturn(optimizeResult.expectedReturn);
-        setExpectedVolatility(optimizeResult.expectedVolatility);
-        setSharpeRatio(optimizeResult.sharpeRatio);
-        setAsOf(optimizeResult.asOf);
+        setResults({ meanVariance, minVariance, riskParity });
         setFrontierPoints(frontierResult.points);
       } catch (err) {
         if (!cancelled) {
@@ -116,7 +114,7 @@ export default function RecommendPage() {
     return () => {
       cancelled = true;
     };
-  }, [profile, riskAversion, method, lookbackYears]);
+  }, [profile, riskAversion, lookbackYears]);
 
   async function handleConfirm() {
     if (!weights || !profile) return;
@@ -231,6 +229,57 @@ export default function RecommendPage() {
             ))}
           </div>
         </div>
+        <p className="mt-3 text-sm text-neutral-600">{METHOD_DESCRIPTIONS[method]}</p>
+
+        {results && (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full min-w-[420px] border-separate border-spacing-0 text-sm">
+              <thead>
+                <tr className="text-xs text-neutral-400">
+                  <th className="pb-1.5 text-left font-medium">방식</th>
+                  <th className="pb-1.5 text-right font-medium">기대수익률</th>
+                  <th className="pb-1.5 text-right font-medium">기대변동성</th>
+                  <th className="pb-1.5 text-right font-medium">샤프지수</th>
+                </tr>
+              </thead>
+              <tbody>
+                {METHODS.map((m) => {
+                  const r = results[m];
+                  const isSelected = m === method;
+                  return (
+                    <tr
+                      key={m}
+                      onClick={() => setMethod(m)}
+                      className={`cursor-pointer ${isSelected ? "bg-neutral-900" : "hover:bg-neutral-50"}`}
+                    >
+                      <td
+                        className={`rounded-l-lg px-2.5 py-2 font-semibold ${isSelected ? "text-white" : "text-neutral-700"}`}
+                      >
+                        {METHOD_LABELS[m]}
+                      </td>
+                      <td
+                        className={`px-2.5 py-2 text-right ${isSelected ? "text-white" : "text-neutral-600"}`}
+                      >
+                        {r.expectedReturn}%
+                      </td>
+                      <td
+                        className={`px-2.5 py-2 text-right ${isSelected ? "text-white" : "text-neutral-600"}`}
+                      >
+                        {r.expectedVolatility}%
+                      </td>
+                      <td
+                        className={`rounded-r-lg px-2.5 py-2 text-right ${isSelected ? "text-white" : "text-neutral-600"}`}
+                      >
+                        {r.sharpeRatio}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
         <p className="mt-3 text-xs text-neutral-400">
           추정 기간(lookback window)을 바꾸면 최근 시장 국면이 달라져 기대수익률·공분산
           추정치와 배분이 함께 달라져요. 공분산은 추정오차를 줄이기 위해 Ledoit-Wolf

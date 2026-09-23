@@ -39,6 +39,15 @@ export const METHOD_LABELS: Record<OptimizationMethod, string> = {
   riskParity: "리스크패리티",
 };
 
+export const METHOD_DESCRIPTIONS: Record<OptimizationMethod, string> = {
+  meanVariance:
+    "기대수익 대비 위험이 가장 효율적인 조합을 찾아요. 과거 수익률 예측이 맞을수록 성과가 좋지만, 예측이 빗나가면 편차도 커요.",
+  minVariance:
+    "수익률 예측은 쓰지 않고 변동성(리스크)만 최소화해요. 가장 안정적이지만 상승장에서는 덜 오를 수 있어요.",
+  riskParity:
+    "자산군마다 포트폴리오 전체 리스크에 기여하는 정도를 비슷하게 맞춰요. 특정 자산군에 리스크가 쏠리는 걸 막아줘요.",
+};
+
 export type EtfInfo = {
   ticker: string;
   name: string;

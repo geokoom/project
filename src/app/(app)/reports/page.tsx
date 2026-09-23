@@ -4,13 +4,14 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { usePortfolio } from "@/hooks/use-portfolio";
 import { usePortfolioReport } from "@/hooks/use-portfolio-report";
-import { FACTOR_PROFILE_BY_TICKER } from "@/lib/recommendation";
+import { ASSET_CLASSES, ASSET_CLASS_BY_TICKER, FACTOR_PROFILE_BY_TICKER } from "@/lib/recommendation";
 import type { ReturnContributionPeriodKey } from "@/lib/market-api";
 import { CorrelationHeatmap } from "@/components/reports/correlation-heatmap";
 import { RiskContributionList } from "@/components/reports/risk-contribution-list";
 import { FactorExposureBars, type FactorGroup } from "@/components/reports/factor-exposure-bars";
 import { ReturnContributionBars } from "@/components/reports/return-contribution-bars";
 import { ReportExportButtons } from "@/components/reports/export-buttons";
+import { CollapsibleClassGroup } from "@/components/ui/collapsible-class-group";
 
 const PERIOD_LABELS: Record<ReturnContributionPeriodKey, string> = {
   "1m": "1개월",
@@ -32,6 +33,25 @@ function groupByFactor(
   return Array.from(totals.entries()).map(([label, pct]) => ({ label, pct }));
 }
 
+/** 스타일/섹터는 주식(대형주·성장·가치...)과 채권(장기국채·회사채...), 원자재(금·은...)
+ * 라벨이 한 축에 섞여 있어서 포트폴리오 전체 기준으로 묶으면 서로 비교 대상이 아닌
+ * 값들이 한 리스트에 나열돼 알아보기 어렵다. 자산군 안에서만, 그 자산군 비중을 100%로
+ * 다시 정규화해서 보여주면 "이 자산군 안에서 어떻게 나뉘어 있는지"가 바로 보인다. */
+function groupByFactorWithinClass(
+  tickers: string[],
+  weights: Record<string, number>,
+  pick: (ticker: string) => string
+): FactorGroup[] {
+  const classTotal = tickers.reduce((sum, t) => sum + (weights[t] ?? 0), 0);
+  if (classTotal <= 0) return [];
+  const totals = new Map<string, number>();
+  for (const ticker of tickers) {
+    const key = pick(ticker);
+    totals.set(key, (totals.get(key) ?? 0) + ((weights[ticker] ?? 0) / classTotal) * 100);
+  }
+  return Array.from(totals.entries()).map(([label, pct]) => ({ label, pct }));
+}
+
 export default function ReportsPage() {
   const { portfolio } = usePortfolio();
   const report = usePortfolioReport(portfolio);
@@ -41,10 +61,21 @@ export default function ReportsPage() {
     () => groupByFactor(report.tickers, report.weights, (t) => FACTOR_PROFILE_BY_TICKER[t]?.region ?? "기타"),
     [report.tickers, report.weights]
   );
-  const styleGroups = useMemo(
-    () => groupByFactor(report.tickers, report.weights, (t) => FACTOR_PROFILE_BY_TICKER[t]?.style ?? "기타"),
-    [report.tickers, report.weights]
-  );
+  const styleGroupsByClass = useMemo(() => {
+    return ASSET_CLASSES.filter((assetClass) =>
+      report.tickers.some((t) => ASSET_CLASS_BY_TICKER[t] === assetClass)
+    ).map((assetClass) => {
+      const classTickers = report.tickers.filter((t) => ASSET_CLASS_BY_TICKER[t] === assetClass);
+      return {
+        assetClass,
+        groups: groupByFactorWithinClass(
+          classTickers,
+          report.weights,
+          (t) => FACTOR_PROFILE_BY_TICKER[t]?.style ?? "기타"
+        ),
+      };
+    });
+  }, [report.tickers, report.weights]);
 
   const selectedPeriod = report.returnContribution?.periods.find((p) => p.period === period);
 
@@ -103,6 +134,7 @@ export default function ReportsPage() {
               <CorrelationHeatmap
                 tickers={report.correlation.tickers}
                 matrix={report.correlation.correlationMatrix}
+                weights={report.weights}
               />
             </div>
           </div>
@@ -132,14 +164,32 @@ export default function ReportsPage() {
           <p className="mt-1 text-sm text-neutral-500">
             보유 종목의 지역·스타일/섹터 성격을 현재 비중으로 집계했어요.
           </p>
-          <div className="mt-6 grid grid-cols-1 gap-8 sm:grid-cols-2">
-            <div>
-              <h3 className="mb-3 text-sm font-semibold text-neutral-700">지역</h3>
-              <FactorExposureBars groups={regionGroups} />
-            </div>
-            <div>
-              <h3 className="mb-3 text-sm font-semibold text-neutral-700">스타일 / 섹터</h3>
-              <FactorExposureBars groups={styleGroups} />
+          <div className="mt-6">
+            <h3 className="mb-3 text-sm font-semibold text-neutral-700">지역</h3>
+            <FactorExposureBars groups={regionGroups} />
+          </div>
+
+          <div className="mt-8 border-t border-neutral-200 pt-6">
+            <h3 className="mb-3 text-sm font-semibold text-neutral-700">스타일 / 섹터 (자산군별)</h3>
+            <div className="flex flex-col gap-3">
+              {styleGroupsByClass.map(({ assetClass, groups }) => {
+                const top = [...groups].sort((a, b) => b.pct - a.pct)[0];
+                return (
+                  <CollapsibleClassGroup
+                    key={assetClass}
+                    assetClass={assetClass}
+                    summary={
+                      top && (
+                        <span className="text-xs text-neutral-500">
+                          {top.label} {top.pct.toFixed(0)}%
+                        </span>
+                      )
+                    }
+                  >
+                    <FactorExposureBars groups={groups} />
+                  </CollapsibleClassGroup>
+                );
+              })}
             </div>
           </div>
         </div>

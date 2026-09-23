@@ -27,7 +27,12 @@ OptimizationMethod = Literal["meanVariance", "minVariance", "riskParity"]
 # ALLOWED_ORIGINS(콤마 구분) 환경변수로 추가한다 — 나중에 커스텀 도메인이
 # 생기는 등 도메인이 바뀌어도 코드 수정 없이 Railway 환경변수만 고치면 된다.
 _default_origins = ["http://localhost:3001", "http://127.0.0.1:3001"]
-_extra_origins = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+# CORSMiddleware compares origins as exact strings, and browsers never send a
+# trailing slash in the Origin header — strip one here so a value like
+# "https://foo.vercel.app/" (an easy copy-paste mistake) still matches.
+_extra_origins = [
+    o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,

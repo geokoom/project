@@ -595,7 +595,7 @@ def return_contribution(
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "allowedOrigins": _default_origins + _extra_origins}
 
 
 @app.get("/api/health/db")

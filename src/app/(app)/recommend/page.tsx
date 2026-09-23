@@ -194,42 +194,29 @@ export default function RecommendPage() {
           </p>
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-2">
-            {METHODS.map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setMethod(m)}
-                className={`rounded-full border px-4 py-1.5 text-xs font-semibold transition-colors ${
-                  method === m
-                    ? "border-neutral-900 bg-neutral-900 text-white"
-                    : "border-neutral-300 text-neutral-600 hover:border-neutral-400"
-                }`}
-              >
-                {METHOD_LABELS[m]}
-              </button>
-            ))}
-          </div>
-          <div className="flex items-center gap-2 text-xs text-neutral-500">
-            <span>추정 기간</span>
-            {LOOKBACK_OPTIONS.map((y) => (
-              <button
-                key={y}
-                type="button"
-                onClick={() => setLookbackYears(y)}
-                className={`rounded-full border px-3 py-1 font-semibold transition-colors ${
-                  lookbackYears === y
-                    ? "border-neutral-900 bg-neutral-900 text-white"
-                    : "border-neutral-300 text-neutral-600 hover:border-neutral-400"
-                }`}
-              >
-                {y}년
-              </button>
-            ))}
-          </div>
+        <div className="mt-5 flex items-center gap-2 text-xs text-neutral-500">
+          <span>추정 기간</span>
+          {LOOKBACK_OPTIONS.map((y) => (
+            <button
+              key={y}
+              type="button"
+              onClick={() => setLookbackYears(y)}
+              className={`rounded-full border px-3 py-1 font-semibold transition-colors ${
+                lookbackYears === y
+                  ? "border-neutral-900 bg-neutral-900 text-white"
+                  : "border-neutral-300 text-neutral-600 hover:border-neutral-400"
+              }`}
+            >
+              {y}년
+            </button>
+          ))}
         </div>
-        <p className="mt-3 text-sm text-neutral-600">{METHOD_DESCRIPTIONS[method]}</p>
+
+        <p className="mt-4 text-sm font-medium text-neutral-700">
+          {METHOD_LABELS[method]}
+        </p>
+        <p className="mt-1 text-sm text-neutral-600">{METHOD_DESCRIPTIONS[method]}</p>
+        <p className="mt-1 text-xs text-neutral-400">아래 표에서 방식을 눌러 비교해보세요.</p>
 
         {results && (
           <div className="mt-4 overflow-x-auto">
@@ -286,6 +273,10 @@ export default function RecommendPage() {
         )}
 
         <p className="mt-3 text-xs text-neutral-400">
+          샤프지수는 감수한 위험(변동성) 1단위당 무위험 이자(연 3% 가정)를 뺀 초과수익이
+          얼마인지를 나타내요. 같은 위험이라면 이 값이 높을수록 더 효율적인 배분이에요.
+        </p>
+        <p className="mt-2 text-xs text-neutral-400">
           추정 기간(lookback window)을 바꾸면 최근 시장 국면이 달라져 기대수익률·공분산
           추정치와 배분이 함께 달라져요. 공분산은 추정오차를 줄이기 위해 Ledoit-Wolf
           축소(shrinkage) 기법을 적용했어요.
@@ -341,25 +332,6 @@ export default function RecommendPage() {
                 portfolioVolatility={expectedVolatility}
                 portfolioReturn={expectedReturn}
               />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="rounded-2xl border border-neutral-200 bg-white/80 p-5 shadow-sm backdrop-blur">
-              <p className="text-xs text-neutral-500">기대수익률 (연)</p>
-              <p className="mt-1 text-2xl font-bold text-neutral-900">{expectedReturn}%</p>
-            </div>
-            <div className="rounded-2xl border border-neutral-200 bg-white/80 p-5 shadow-sm backdrop-blur">
-              <p className="text-xs text-neutral-500">기대변동성 (표준편차)</p>
-              <p className="mt-1 text-2xl font-bold text-neutral-900">{expectedVolatility}%</p>
-            </div>
-            <div className="rounded-2xl border border-neutral-200 bg-white/80 p-5 shadow-sm backdrop-blur">
-              <p className="text-xs text-neutral-500">샤프지수</p>
-              <p className="mt-1 text-2xl font-bold text-neutral-900">{sharpeRatio}</p>
-              <p className="mt-1 text-xs text-neutral-400">
-                감수한 위험(변동성) 1단위당 무위험 이자(연 3% 가정)를 뺀 초과수익이 얼마인지예요.
-                같은 위험이라면 이 값이 높을수록 더 효율적인 배분이라는 뜻이에요.
-              </p>
             </div>
           </div>
 

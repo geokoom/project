@@ -6,6 +6,7 @@ import { CLASS_COLORS, CLASS_LABELS } from "@/lib/recommendation";
 import { usePortfolioSnapshot } from "@/hooks/use-portfolio-snapshot";
 import { getRebalancingStatus, STATUS_STYLES } from "@/lib/rebalancing";
 import { HoldingsByClass } from "@/components/dashboard/holdings-by-class";
+import { DepositCard } from "@/components/dashboard/deposit-card";
 
 export default function DashboardPage() {
   const profile = useOnboardingProfile();
@@ -63,6 +64,15 @@ export default function DashboardPage() {
         >
           {isLoading ? "갱신 중..." : "시세 새로고침"}
         </button>
+      </div>
+
+      <div className="flex justify-end">
+        <DepositCard
+          portfolio={portfolio}
+          rows={rows}
+          allPricesLoaded={allPricesLoaded}
+          onDeposited={refresh}
+        />
       </div>
 
       {error && (

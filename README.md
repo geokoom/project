@@ -1,36 +1,95 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# QUANTFOLIO
 
-## Getting Started
+위험 성향에 맞는 ETF 포트폴리오를 추천하고, 목표 비중에서 벗어나면 리밸런싱을 알려주는 웹 서비스입니다.
 
-First, run the development server:
+**데모**: https://project-sigma-ruddy-41.vercel.app
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+> 정보 제공 목적의 프로젝트이며 투자 권유가 아닙니다. 실제 매수·매도 주문은 실행하지 않습니다.
+
+## 만든 이유
+
+- 개인 투자자는 자신의 위험 성향에 맞는 자산 배분을 근거를 가지고 설계하기 어렵습니다.
+- 포트폴리오를 만든 뒤에도 시장이 움직이면 비중이 어긋나는데, 이를 꾸준히 점검하기는 번거롭습니다.
+
+그 결과 의도한 위험 수준과 실제 보유 자산의 위험 수준이 점점 벌어집니다. QUANTFOLIO는 **설문 → 최적화 → 추적 → 알림**의 흐름으로 이 문제를 풀어 봅니다.
+
+## 주요 기능
+
+| 화면 | 내용 |
+|---|---|
+| 온보딩 | 6문항 설문 점수를 위험회피계수 λ(1~10)로 변환하고, 목표 수익률·기간·투자금을 입력받습니다 |
+| 포트폴리오 추천 | 평균-분산 / 최소분산 / 리스크패리티를 나란히 비교하고, 효율적 투자선과 추천 배분을 보여줍니다 |
+| 홈 대시보드 | 평가금액, 수익률, 목표 대비 이탈도, 추가 입금(목표 비중대로 가상 매수) |
+| 리밸런싱 | 이탈 임계값 설정(절대/상대), 매수·매도 시뮬레이션과 예상 거래비용, 건강도 점수, 알림 설정 |
+| 백테스트 | 벤치마크(KOSPI, S&P 500) 비교, CAGR·MDD·샤프·소르티노·VaR/CVaR, 리밸런싱 주기별 비교 |
+| 몬테카를로 | 정규분포 / 히스토리컬 부트스트랩 시뮬레이션, 목표 금액 달성률, 손실 확률 |
+| 분석 리포트 | 상관관계 히트맵, 리스크·수익 기여도, 팩터 노출도, 이미지/PDF 저장 |
+
+## 설계에서 고민한 점
+
+### 최적화 결과를 블랙박스로 두지 않기
+
+- 평균-분산 최적화는 추정오차에 민감하므로 표본공분산 대신 **Ledoit-Wolf 축소추정**을 사용했습니다.
+- 설문 결과 λ를 목적함수 `max( E[R] − (λ/2)·Var(R) )`에 직접 대입합니다.
+- 특정 자산에 몰리는 해를 막기 위해 자산군당 비중을 3~60%로 제한했습니다.
+- 추정 기간(1·3·5년)에 따라 결과가 달라지므로, 하나를 정해 주지 않고 사용자가 바꿔 볼 수 있게 했습니다.
+
+### 수익률 분포의 꼬리 위험
+
+정규분포 가정은 큰 손실이 날 확률을 과소평가합니다. 몬테카를로에서는 과거 일별 수익률을 복원추출하는 **부트스트랩** 방식을 함께 제공합니다.
+
+### 정보가 많을수록 요약부터
+
+자산군 5개에 ETF를 5개씩, 총 25종목을 담다 보니 25×25 상관관계 표는 읽기 어려웠습니다. **자산군 단위(5×5)를 기본**으로 보여주고 종목별 상세는 전환해서 보도록 바꿨습니다.
+
+### 실시간 조회와 분석용 데이터의 분리
+
+| 계층 | 용도 | 캐시 |
+|---|---|---|
+| `backend/prices.py` | 현재가 | 메모리, 60초 |
+| `backend/data_pipeline.py` | 최적화·백테스트용 장기 시계열 | Parquet 파일, 24시간 |
+
+## 문제 해결 기록
+
+**리밸런싱 알림이 조용히 누락되던 문제**
+미국 ETF의 당일 종가가 확정 전에는 `NaN`으로 내려와, 이탈도 전체가 `NaN`이 되었습니다. `NaN > 임계값`은 항상 거짓이라 오류 없이 "정상"으로 판정되었습니다. 마지막으로 확정된 종가를 사용하도록 수정했습니다.
+
+**배포 환경에서만 발생한 CORS 오류**
+백엔드가 Git 연동이 아니라 CLI(`railway up`)로 배포되고 있어, 푸시한 수정이 반영되지 않고 있었습니다. `/api/health`에 현재 허용 origin 목록을 노출해 실행 중인 버전과 설정을 확인했습니다.
+
+## 기술 스택
+
+- **프론트엔드**: Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4
+- **백엔드**: FastAPI, pandas, NumPy, SciPy, scikit-learn, APScheduler
+- **데이터베이스**: PostgreSQL (Supabase), Drizzle ORM
+- **인증**: 이메일·비밀번호(bcrypt), JWT 세션 쿠키
+- **시세 데이터**: pykrx(국내), yfinance(해외, 환율)
+- **알림**: Resend(이메일)
+- **배포**: Vercel(프론트엔드), Railway(백엔드)
+
+## 아키텍처
+
+```mermaid
+flowchart LR
+  U[브라우저] --> N["Next.js (Vercel)"]
+  U -- "시세·최적화·백테스트" --> F["FastAPI (Railway)"]
+  N -- "인증·포트폴리오·설정" --> D[(PostgreSQL / Supabase)]
+  F -- "매일 09:00 KST 이탈 점검" --> D
+  F --> M[pykrx · yfinance]
+  F --> R[Resend 이메일]
 ```
 
-Open [http://localhost:3001](http://localhost:3001) with your browser to see the result.
+## 한계와 앞으로 할 일
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- 기대수익률을 과거 수익률로 추정하므로, 최근 상승장이 반영되면 수치가 낙관적으로 나옵니다.
+- pykrx·yfinance는 비공식 데이터 소스라 장애나 지연이 생길 수 있습니다.
+- 포트폴리오의 매수·매도·입금은 모두 가상 처리이며 증권사 연동은 없습니다.
+- 이메일 알림을 지인에게 보내려면 발신 도메인 인증이 필요합니다.
+- 비밀번호 찾기는 화면만 구현되어 있습니다(실제 인증 문자·메일 발송 없음).
+- 알림 수동 실행 API(`/api/alerts/run`)에 인증이 없어 보호가 필요합니다.
+- 자동화 테스트가 아직 없습니다.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 문서
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- [제품 요구사항 (PRD)](PRD.md)
+- [데이터 분석·리스크 관리 보완](PRD_보완사항_데이터분석_리스크관리.md)

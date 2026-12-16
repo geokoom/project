@@ -22,7 +22,7 @@ OptimizationMethod = Literal["meanVariance", "minVariance", "riskParity"]
 
 # 로컬 개발용 origin은 항상 허용하고, 배포된 프론트엔드 도메인은
 # ALLOWED_ORIGINS(콤마 구분) 환경변수로 추가한다 — 나중에 커스텀 도메인이
-# 생기는 등 도메인이 바뀌어도 코드 수정 없이 Railway 환경변수만 고치면 된다.
+# 생기는 등 도메인이 바뀌어도 코드 수정 없이 배포 환경변수만 고치면 된다.
 _default_origins = ["http://localhost:3001", "http://127.0.0.1:3001"]
 # CORSMiddleware compares origins as exact strings, and browsers never send a
 # trailing slash in the Origin header — strip one here so a value like

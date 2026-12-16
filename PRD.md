@@ -87,7 +87,7 @@
 - 백엔드: Python, FastAPI
 - 데이터베이스: PostgreSQL
 - ETF 데이터: 국내 pykrx, 해외 yfinance
-- 배포: 프론트엔드는 Vercel, 백엔드는 Railway, DB는 Supabase
+- 배포: 프론트엔드는 Vercel, 백엔드는 Vercel, DB는 Supabase
   
 ## 7. 비범위 (Out of Scope)
 - 실제 매수/매도 주문 실행 (증권사 연동을 통한 자동매매)은 1차 범위에서 제외

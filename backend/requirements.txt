@@ -1,9 +1,8 @@
 fastapi
-uvicorn[standard]
+uvicorn
 pykrx
 yfinance
 pandas
 numpy
 scipy
 scikit-learn
-pyarrow

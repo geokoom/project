@@ -47,7 +47,7 @@
 | 계층 | 용도 | 캐시 |
 |---|---|---|
 | `backend/prices.py` | 현재가 | 메모리, 60초 |
-| `backend/data_pipeline.py` | 최적화·백테스트용 장기 시계열 | Parquet 파일, 24시간 |
+| `backend/data_pipeline.py` | 최적화·백테스트용 장기 시계열 | pickle 파일, 24시간 |
 
 ## 문제 해결 기록
 
@@ -55,7 +55,7 @@
 미국 ETF의 당일 종가가 확정 전에는 `NaN`으로 내려와, 이탈도 전체가 `NaN`이 되었습니다. `NaN > 임계값`은 항상 거짓이라 오류 없이 "정상"으로 판정되었습니다. 마지막으로 확정된 종가를 사용하도록 수정했습니다.
 
 **배포 환경에서만 발생한 CORS 오류**
-백엔드가 Git 연동이 아니라 CLI(`railway up`)로 배포되고 있어, 푸시한 수정이 반영되지 않고 있었습니다. `/api/health`에 현재 허용 origin 목록을 노출해 실행 중인 버전과 설정을 확인했습니다.
+당시 사용하던 Railway에서 백엔드가 Git 연동이 아니라 CLI(`railway up`)로 배포되고 있어, 푸시한 수정이 반영되지 않고 있었습니다. `/api/health`에 현재 허용 origin 목록을 노출해 실행 중인 버전과 설정을 확인했습니다.
 
 ## 기술 스택
 
@@ -64,14 +64,14 @@
 - **데이터베이스**: PostgreSQL (Supabase), Drizzle ORM
 - **인증**: 이메일·비밀번호(bcrypt), JWT 세션 쿠키
 - **시세 데이터**: pykrx(국내), yfinance(해외, 환율)
-- **배포**: Vercel(프론트엔드), Railway(백엔드)
+- **배포**: Vercel(프론트엔드·백엔드)
 
 ## 아키텍처
 
 ```mermaid
 flowchart LR
   U[브라우저] --> N["Next.js (Vercel)"]
-  U -- "시세·최적화·백테스트" --> F["FastAPI (Railway)"]
+  U -- "시세·최적화·백테스트" --> F["FastAPI (Vercel)"]
   N -- "인증·포트폴리오·설정" --> D[(PostgreSQL / Supabase)]
   F --> M[pykrx · yfinance]
 ```

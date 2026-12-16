@@ -40,7 +40,7 @@ The frontend expects the backend at `http://localhost:8000` by default (override
 
 **Backend has two separate data-fetching tiers, deliberately not sharing a cache:**
 - `main.py`'s `fetch_krx_price`/`fetch_us_price` — real-time-ish quotes (last 5-14 days via pykrx/yfinance), in-memory cached for 60s. Backs `/api/prices`.
-- `data_pipeline.py`'s `get_historical_prices`/`get_returns_matrix` — long daily history for optimization/backtest/Monte Carlo, cached to parquet files in `backend/data_cache/` and refreshed once every 24h. This stands in for the Postgres/Supabase batch layer the PRD assumes; the module is written so only the storage implementation would need to change later.
+- `data_pipeline.py`'s `get_historical_prices`/`get_returns_matrix` — long daily history for optimization/backtest/Monte Carlo, cached to pickle files in `backend/data_cache/` and refreshed once every 24h. This stands in for the Postgres/Supabase batch layer the PRD assumes; the module is written so only the storage implementation would need to change later.
 
 KRX tickers are numeric strings (routed to pykrx); everything else is routed to yfinance and converted to KRW using a cached USD/KRW rate (`KRW=X`).
 

@@ -2,7 +2,7 @@
 
 main.py의 실시간 조회 계층(최근 며칠치)과 분리된, 최적화·백테스트·시나리오
 분석에 필요한 장기 일별 시계열 전용 계층이다. 매 요청마다 pykrx/yfinance를
-호출하면 느리고 rate-limit 위험도 있어서, 로컬 parquet 파일에 캐시하고
+호출하면 느리고 rate-limit 위험도 있어서, 로컬 pickle 파일에 캐시하고
 하루 이상 지났을 때만 다시 받아온다.
 
 PRD 원안은 이 배치 계층을 PostgreSQL(Supabase)에 적재하는 것을 전제하지만,
@@ -14,6 +14,7 @@ PRD 원안은 이 배치 계층을 PostgreSQL(Supabase)에 적재하는 것을 �
 from __future__ import annotations
 
 import os
+import tempfile
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -21,14 +22,19 @@ from pathlib import Path
 
 import pandas as pd
 
-CACHE_DIR = Path(__file__).parent / "data_cache"
+# Vercel은 배포된 코드 폴더가 읽기 전용이라 임시 폴더에만 쓸 수 있다.
+CACHE_DIR = (
+    Path(tempfile.gettempdir()) / "data_cache"
+    if os.environ.get("VERCEL")
+    else Path(__file__).parent / "data_cache"
+)
 CACHE_DIR.mkdir(exist_ok=True)
 CACHE_MAX_AGE_SECONDS = 24 * 60 * 60  # 하루
 
 
 def _cache_path(ticker: str) -> Path:
     safe_name = ticker.replace("=", "_")
-    return CACHE_DIR / f"{safe_name}.parquet"
+    return CACHE_DIR / f"{safe_name}.pkl"
 
 
 def _is_cache_fresh(path: Path) -> bool:
@@ -38,12 +44,12 @@ def _is_cache_fresh(path: Path) -> bool:
     return age < CACHE_MAX_AGE_SECONDS
 
 
-def _write_parquet_atomic(df: pd.DataFrame, path: Path) -> None:
+def _write_cache_atomic(df: pd.DataFrame, path: Path) -> None:
     """동시 요청이 같은 캐시 파일을 동시에 새로고침해도 깨지지 않도록,
     임시 파일에 다 쓴 뒤 원자적으로 rename한다(중간에 겹쳐 쓰여 파일이
     손상되는 것을 막는다)."""
     tmp_path = path.with_name(f"{path.stem}.{uuid.uuid4().hex}.tmp")
-    df.to_parquet(tmp_path, index=False)
+    df.to_pickle(tmp_path)
     os.replace(tmp_path, path)
 
 
@@ -86,7 +92,7 @@ def get_historical_prices(ticker: str, years: int = 5) -> pd.Series:
     path = _cache_path(ticker)
 
     if _is_cache_fresh(path):
-        df = pd.read_parquet(path)
+        df = pd.read_pickle(path)
         series = df.set_index("date")["close_krw"]
         series.index = pd.to_datetime(series.index)
         return series[series.index >= _lookback_start(years)]
@@ -105,7 +111,7 @@ def get_historical_prices(ticker: str, years: int = 5) -> pd.Series:
         close_krw = local_prices * fx
 
     out = pd.DataFrame({"date": local_prices.index, "close_local": local_prices.values, "close_krw": close_krw.values})
-    _write_parquet_atomic(out, path)
+    _write_cache_atomic(out, path)
 
     series = out.set_index("date")["close_krw"]
     return series[series.index >= _lookback_start(years)]

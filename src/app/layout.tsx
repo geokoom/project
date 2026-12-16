@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "QUANTFOLIO",
-  description: "맞춤형 ETF 포트폴리오 추천 및 리밸런싱 알림 서비스",
+  description: "맞춤형 ETF 포트폴리오 추천 및 리밸런싱 모니터링 서비스",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

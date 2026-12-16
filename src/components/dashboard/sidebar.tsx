@@ -43,7 +43,7 @@ const NAV_ITEMS: NavItem[] = [
     icon: FlaskIcon,
   },
   { href: "/reports", label: "분석 리포트", description: "심층 통계 뷰", icon: DocIcon },
-  { href: "/settings", label: "설정", description: "프로필 · 알림 · 연동", icon: GearIcon },
+  { href: "/settings", label: "설정", description: "프로필 · 계정", icon: GearIcon },
 ];
 
 export function Sidebar({ user }: { user?: SidebarUser }) {

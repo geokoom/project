@@ -19,9 +19,6 @@ export async function getRebalancingSettings(): Promise<RebalancingSettings> {
     method: row.method,
     threshold: row.threshold,
     scope: row.scope,
-    alertFrequency: row.alertFrequency,
-    alertEmail: row.alertEmail,
-    alertPush: row.alertPush,
   };
 }
 

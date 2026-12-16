@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
-// 알림 설정과 달리 히스토리는 아직 localStorage에 남아있다 (rebalancing_settings와
+// 임계값 설정과 달리 히스토리는 아직 localStorage에 남아있다 (rebalancing_settings와
 // 별개로 DB 이관은 다음 단계 — src/lib/rebalancing.ts가 서버 액션에서도 import되므로
 // useSyncExternalStore를 쓰는 이 코드는 클라이언트 전용 파일로 분리해뒀다).
 

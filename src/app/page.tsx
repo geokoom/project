@@ -26,10 +26,10 @@ export default function Home() {
       <h1 className="mt-4 max-w-2xl text-3xl font-bold tracking-tight text-neutral-900 sm:text-4xl">
         ETF 포트폴리오 추천부터
         <br />
-        리밸런싱 알림까지
+        리밸런싱 모니터링까지
       </h1>
       <p className="mt-4 max-w-lg text-base text-neutral-500">
-        나에게 맞는 ETF 포트폴리오를 추천받고, 리밸런싱 시점을 알림으로 받아보세요.
+        나에게 맞는 ETF 포트폴리오를 추천받고, 리밸런싱 시점을 한눈에 확인하세요.
       </p>
       <div className="mt-8 flex items-center gap-3">
         <Link

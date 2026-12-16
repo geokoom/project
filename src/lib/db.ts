@@ -14,6 +14,4 @@ export const {
   onboardingProfiles,
   portfolios,
   rebalancingSettings,
-  pushSubscriptions,
-  rebalancingAlerts,
 } = schema;

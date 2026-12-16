@@ -7,8 +7,3 @@ numpy
 scipy
 scikit-learn
 pyarrow
-sqlalchemy
-psycopg2-binary
-python-dotenv
-apscheduler
-resend

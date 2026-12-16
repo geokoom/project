@@ -25,24 +25,17 @@ export function getRebalancingStatus(maxAbsDeviationPct: number): RebalancingSta
 
 export type ThresholdMethod = "absolute" | "relative";
 export type ThresholdScope = "perClass" | "portfolio";
-export type AlertFrequency = "daily" | "weekly";
 
 export type RebalancingSettings = {
   method: ThresholdMethod;
   threshold: number; // absolute: %p 단위, relative: 목표 비중 대비 % 단위
   scope: ThresholdScope;
-  alertFrequency: AlertFrequency;
-  alertEmail: boolean;
-  alertPush: boolean;
 };
 
 export const DEFAULT_REBALANCING_SETTINGS: RebalancingSettings = {
   method: "absolute",
   threshold: 5,
   scope: "perClass",
-  alertFrequency: "weekly",
-  alertEmail: true,
-  alertPush: false,
 };
 
 // 설정 자체는 rebalancing_settings 테이블에 저장한다

@@ -445,7 +445,7 @@ export default function RebalancingPage() {
         </div>
       </div>
 
-      {/* 임계값 및 알림 설정 */}
+      {/* 임계값 설정 */}
       <div className="rounded-2xl border border-neutral-200 bg-white/80 p-8 shadow-sm backdrop-blur">
         <h2 className="text-base font-semibold text-neutral-900">이탈 임계값 설정</h2>
         <div className="mt-5 flex flex-col gap-5">
@@ -525,44 +525,6 @@ export default function RebalancingPage() {
                 : "전체 자산군 중 가장 큰 이탈(현재 " +
                   maxAbsDeviation.toFixed(1) +
                   "%p)만 기준으로 판단해요."}
-            </p>
-          </div>
-
-          <div className="border-t border-neutral-200 pt-5">
-            <p className="mb-2 text-sm font-medium text-neutral-700">알림 설정</p>
-            <div className="flex flex-wrap items-center gap-4">
-              <div className="flex items-center gap-2">
-                {(
-                  [
-                    { value: "daily", label: "일간" },
-                    { value: "weekly", label: "주간" },
-                  ] as { value: "daily" | "weekly"; label: string }[]
-                ).map((opt) => (
-                  <label key={opt.value} className="flex items-center gap-1.5 text-sm text-neutral-600">
-                    <input
-                      type="radio"
-                      name="alertFrequency"
-                      checked={settings.alertFrequency === opt.value}
-                      onChange={() => updateSettings({ alertFrequency: opt.value })}
-                      className="h-4 w-4 text-neutral-900 focus:ring-neutral-900"
-                    />
-                    {opt.label} 점검
-                  </label>
-                ))}
-              </div>
-              <span className="text-neutral-300">|</span>
-              <label className="flex items-center gap-1.5 text-sm text-neutral-600">
-                <input
-                  type="checkbox"
-                  checked={settings.alertEmail}
-                  onChange={(e) => updateSettings({ alertEmail: e.target.checked })}
-                  className="h-4 w-4 rounded border-neutral-300 text-neutral-900 focus:ring-neutral-900"
-                />
-                이메일
-              </label>
-            </div>
-            <p className="mt-2 text-xs text-neutral-400">
-              Resend를 통해 이메일로 발송돼요. 웹 푸시는 지원하지 않아요.
             </p>
           </div>
         </div>

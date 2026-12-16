@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-QUANTFOLIO — a Korean-language ETF portfolio recommendation and rebalancing-alert app (see [PRD.md](PRD.md) and [PRD_보완사항_데이터분석_리스크관리.md](PRD_보완사항_데이터분석_리스크관리.md) for full product spec). Two independent services in one repo:
+QUANTFOLIO — a Korean-language ETF portfolio recommendation and rebalancing-monitoring app (see [PRD.md](PRD.md) and [PRD_보완사항_데이터분석_리스크관리.md](PRD_보완사항_데이터분석_리스크관리.md) for full product spec). Two independent services in one repo:
 
 - `src/` — Next.js 16 (App Router, React 19) frontend
 - `backend/` — FastAPI service doing market data, portfolio optimization, backtesting, and Monte Carlo simulation

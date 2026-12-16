@@ -4,7 +4,6 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from sqlalchemy import text
 
 import numpy as np
 
@@ -14,8 +13,6 @@ import backtest as bt
 import monte_carlo as mc
 import portfolio_health as ph
 import report as rpt
-import alerts
-from db import engine
 from prices import PricePoint, fetch_krx_price, fetch_us_price
 
 app = FastAPI(title="QUANTFOLIO Market Data API")
@@ -37,12 +34,9 @@ _extra_origins = [
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_default_origins + _extra_origins,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET"],
     allow_headers=["*"],
 )
-
-alerts.start_scheduler()
-
 
 @app.get("/api/prices", response_model=list[PricePoint])
 def get_prices(tickers: str = Query(..., description="Comma-separated tickers")):
@@ -596,30 +590,3 @@ def return_contribution(
 @app.get("/api/health")
 def health():
     return {"status": "ok", "allowedOrigins": _default_origins + _extra_origins}
-
-
-@app.get("/api/health/db")
-def health_db():
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=503, detail=f"DB 연결 실패: {exc}") from exc
-    return {"status": "ok"}
-
-
-class AlertCheckSummary(BaseModel):
-    usersChecked: int
-    alertsTriggered: int
-    results: list[dict]
-
-
-@app.post("/api/alerts/run", response_model=AlertCheckSummary)
-def run_alerts():
-    """리밸런싱 이탈 체크 + 알림 발송을 즉시 1회 실행한다.
-
-    스케줄러(alerts.start_scheduler)가 주기적으로 호출하는 것과 같은
-    함수라서, 매일/매주 기다리지 않고도 수동으로 동작을 검증할 수 있다.
-    """
-    result = alerts.run_alert_check()
-    return AlertCheckSummary(**result)

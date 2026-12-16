@@ -1,7 +1,6 @@
 """실시간에 가까운(최근 5~14일치) 시세 조회 계층.
 
-main.py의 /api/prices와, 알림 스케줄러(alerts.py)가 현재 평가금액을
-계산할 때 공통으로 쓴다. data_pipeline.py의 장기 히스토리 계층과는
+main.py의 /api/prices가 쓴다. data_pipeline.py의 장기 히스토리 계층과는
 별개로 60초 인메모리 캐시만 쓴다 (모듈 docstring 및 CLAUDE.md 참고).
 """
 

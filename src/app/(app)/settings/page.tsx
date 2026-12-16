@@ -3,7 +3,6 @@ import { getUser } from "@/lib/dal";
 import { getOnboardingProfile } from "@/app/actions/onboarding";
 import { logout } from "@/app/actions/auth";
 import { getRiskGrade, getRiskAversionCoefficient } from "@/lib/onboarding";
-import { NotificationDefaultsCard } from "@/components/settings/notification-defaults-card";
 
 export default async function SettingsPage() {
   const [user, profile] = await Promise.all([getUser(), getOnboardingProfile()]);
@@ -15,7 +14,7 @@ export default async function SettingsPage() {
       <div>
         <h1 className="text-lg font-semibold text-neutral-900">설정</h1>
         <p className="text-sm text-neutral-500">
-          계정 정보, 위험 프로필, 리밸런싱 알림 기본값을 관리해요.
+          계정 정보와 위험 프로필을 관리해요.
         </p>
       </div>
 
@@ -83,7 +82,6 @@ export default async function SettingsPage() {
         )}
       </div>
 
-      <NotificationDefaultsCard />
     </div>
   );
 }

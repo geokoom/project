@@ -1,8 +1,10 @@
 fastapi
 uvicorn
-pykrx
+pykrx>=1.2
 yfinance
 pandas
 numpy
 scipy
 scikit-learn
+# pkg_resources를 제공한다. Vercel의 가상환경에는 기본 포함되지 않고, 81부터는 빠질 수 있다.
+setuptools<81
